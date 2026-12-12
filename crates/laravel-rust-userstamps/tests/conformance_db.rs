@@ -1254,18 +1254,10 @@ async fn db_query_scope_fixtures_match_php() {
                         (m, op) => panic!("case {id}: unexpected ({m}, {op})"),
                     };
 
-                    // Note: laravel-rust-database 0.3's SQLite driver computes `rows_affected` via
-                    // `total_changes()`, which includes rows inserted by SQLite AFTER DELETE
-                    // triggers. Subtract the audit trigger rows when the trigger fired.
-                    let exp_audit_len = expected
-                        .get("delete_audit")
-                        .and_then(Value::as_array)
-                        .map_or(0, |rows| rows.len() as u64);
-                    let direct_affected = affected.saturating_sub(exp_audit_len);
                     assert_eq!(
-                        direct_affected,
+                        affected,
                         expected["affected"].as_u64().unwrap(),
-                        "case {id}: affected count mismatch (raw={affected}, trigger_rows={exp_audit_len})"
+                        "case {id}: affected count mismatch"
                     );
 
                     let exp_rows = expected["rows"].as_array().unwrap();
@@ -1937,6 +1929,28 @@ async fn stale_soft_delete_and_restore_do_not_overwrite_stamps() {
                     .unwrap()
                     .unwrap();
                 assert_eq!(audit2.deleted_by, Some(2));
+
+                // Explicit caller-provided `deleted_by` on a live model is persisted before
+                // DELETE so database triggers observe the explicit actor.
+                let mut explicit_live =
+                    Userstamps::acting_as(1_i64, create!(SoftDeletesFoo { bar: "explicit-fd" }))
+                        .await
+                        .unwrap();
+                explicit_live.deleted_by = Some(3);
+                assert!(
+                    Userstamps::acting_as(2_i64, explicit_live.force_delete())
+                        .await
+                        .unwrap()
+                );
+                assert_eq!(explicit_live.deleted_by, Some(3));
+                let audit3 = db::table("delete_audit")
+                    .select(["row_id", "deleted_by"])
+                    .filter(col("row_id").eq(explicit_live.id))
+                    .first::<DeleteAuditRow>()
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(audit3.deleted_by, Some(3));
 
                 // Force delete succeeds once; second force delete on stale copy returns Ok(false)
                 // without mutating memory.

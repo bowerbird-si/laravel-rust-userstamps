@@ -582,17 +582,24 @@ impl<M: HasUserstamps> UserstampsModelExt for M {
 
     async fn force_delete(&mut self) -> laravel::Result<bool> {
         let columns = Self::column_config().map_err(core_err)?;
-        // Always compute the candidate actor from the active scope (not from a potentially stale
-        // in-memory `self.deleted_by_value()`), and let the SQL `WHERE deleted_by IS NULL`
-        // predicate inside the transaction decide based on the persisted row.
+        // When `self` is untrashed and carries an explicit caller-provided `deleted_by`, persist
+        // that explicit actor; otherwise compute the candidate actor from the active scope and let
+        // the SQL `WHERE deleted_by IS NULL` predicate inside the transaction decide from the
+        // persisted row (so a stale trashed copy restored by another caller still stamps the
+        // current deleting actor).
         let pre_delete_stamp: Option<(&'static str, Self::UserId)> = if Self::USES_SOFT_DELETES {
             let active = self.is_userstamping();
-            let resolved = if active && columns.deleted_by().is_some() {
+            let explicit_live = (!self.is_trashed())
+                .then(|| self.deleted_by_value().cloned())
+                .flatten();
+            let candidate = if explicit_live.is_some() {
+                explicit_live
+            } else if active && columns.deleted_by().is_some() {
                 Userstamps::get_user_id::<Self::UserId>().await?
             } else {
                 None
             };
-            let plan = plan_deleting(&columns, active, true, None, resolved.as_ref());
+            let plan = plan_deleting(&columns, active, true, None, candidate.as_ref());
             match (Self::deleted_by_column(), plan.set_deleted_by) {
                 (Some(col), Some((_, id))) => Some((col.name(), id)),
                 _ => None,
@@ -762,12 +769,21 @@ impl<M: HasUserstamps> UserstampsQueryExt<M> for Builder<M> {
                 let col_name = col_name.to_owned();
                 let query = self.clone();
                 let conn = connection_for::<M>()?;
+                let is_sqlite = conn.driver() == db::Driver::Sqlite;
                 return conn
                     .transaction(async move |_| {
                         query
                             .update_values(Values::new().set(col_name.as_str(), Some(id)))
                             .await?;
-                        query.delete().await
+                        if is_sqlite {
+                            // Work around laravel-rust-database 0.3's SQLite driver counting
+                            // trigger rows in `rows_affected` via `total_changes()`.
+                            let direct_rows = query.count().await?;
+                            let _ = query.delete().await?;
+                            Ok(direct_rows)
+                        } else {
+                            query.delete().await
+                        }
                     })
                     .await;
             }
