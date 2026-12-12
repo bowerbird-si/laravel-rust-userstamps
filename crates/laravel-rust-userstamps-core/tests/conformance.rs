@@ -29,7 +29,7 @@ fn load_fixture(name: &str) -> Value {
 
 fn model_config(model: &str) -> (ColumnConfig, bool) {
     match model {
-        "standard" => (ColumnConfig::default(), false),
+        "standard" | "defaults" => (ColumnConfig::default(), false),
         "soft_deletes" | "uuid_soft_deletes" => (ColumnConfig::default(), true),
         "custom_columns" => (
             ColumnConfig::builder()
@@ -87,7 +87,7 @@ fn stamp_map(record: &StampRecord<FixtureId>, model_kind: &str) -> BTreeMap<&'st
     map.insert("created_by", Value::Null);
     map.insert("updated_by", Value::Null);
     map.insert("deleted_by", Value::Null);
-    if model_kind != "uuid_soft_deletes" {
+    if model_kind != "uuid_soft_deletes" && model_kind != "defaults" {
         map.insert("alt_created_by", Value::Null);
         map.insert("alt_updated_by", Value::Null);
         map.insert("alt_deleted_by", Value::Null);
@@ -175,6 +175,9 @@ fn replay_lifecycle_case(case: &Value) {
                     "value" => ActorResolver::custom(FixtureId::from_json(&step["value"])),
                     other => panic!("case {id}: unknown resolver mode `{other}`"),
                 };
+                continue;
+            }
+            "reload" => {
                 continue;
             }
             _ => {}
@@ -279,6 +282,12 @@ fn replay_lifecycle_case(case: &Value) {
         if record.exists() {
             let exp_db = exp["db"].as_object().unwrap();
             for (k, v) in &actual_mem {
+                // On `defaults`, the untouched `deleted_by` column receives the DB default 99,
+                // whereas `created_by` and `updated_by` receive explicit NULLs from plan_creating.
+                if model_kind == "defaults" && *k == "deleted_by" {
+                    assert_eq!(exp_db[*k], Value::from(99), "case {id}: expected SQL default 99");
+                    continue;
+                }
                 assert_eq!(
                     v, &exp_db[*k],
                     "case {id}: step {step_idx} ({op}) db.{k} mismatch"
@@ -289,6 +298,14 @@ fn replay_lifecycle_case(case: &Value) {
                 exp["db"].is_null(),
                 "case {id}: step {step_idx} ({op}) expected null db after delete"
             );
+            if op == "force_delete"
+                && let Some(trigger_del) = exp.get("trigger_deleted_by")
+            {
+                assert_eq!(
+                    actual_mem["deleted_by"], *trigger_del,
+                    "case {id}: step {step_idx} trigger_deleted_by mismatch"
+                );
+            }
         }
 
         step_idx += 1;
@@ -304,7 +321,7 @@ fn replay_lifecycle_case(case: &Value) {
 fn lifecycle_fixtures_match_php() {
     let fixture = load_fixture("lifecycle.json");
     let cases = fixture["cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 22);
+    assert_eq!(cases.len(), 25);
     for case in cases {
         replay_lifecycle_case(case);
     }
@@ -324,7 +341,7 @@ fn columns_and_resolver_fixtures_match_php() {
 fn query_scope_plans_match_php() {
     let fixture = load_fixture("query-scope.json");
     let cases = fixture["cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 9);
+    assert_eq!(cases.len(), 11);
 
     for case in cases {
         let id = case["id"].as_str().unwrap();
@@ -333,13 +350,16 @@ fn query_scope_plans_match_php() {
         let model_kind = input["model"].as_str().unwrap();
         let (columns, uses_soft_deletes) = model_config(model_kind);
 
-        let mut rows: Vec<(String, StampRecord<FixtureId>)> = Vec::new();
-        for seed in input["seed"].as_array().unwrap() {
+        let mut rows: Vec<(u64, String, StampRecord<FixtureId>)> = Vec::new();
+        for (idx, seed) in input["seed"].as_array().unwrap().iter().enumerate() {
             let auth = FixtureId::from_json(&seed["auth"]);
             let bar = seed["bar"].as_str().unwrap().to_owned();
             let mut rec = StampRecord::new(columns.clone(), uses_soft_deletes);
             rec.apply_create(auth.as_ref());
-            rows.push((bar, rec));
+            if let Some(del_auth) = seed.get("soft_delete_as") {
+                rec.apply_delete(FixtureId::from_json(del_auth).as_ref());
+            }
+            rows.push(((idx + 1) as u64, bar, rec));
         }
 
         let action = &input["action"];
@@ -350,14 +370,22 @@ fn query_scope_plans_match_php() {
         };
         let resolved = resolver.resolve(auth.as_ref());
         let where_bar = action["where_bar"].as_str().unwrap();
+        let scope = action.get("scope").and_then(Value::as_str).unwrap_or("default");
 
         let mut affected = 0usize;
+        let mut delete_audit: Vec<(u64, Value)> = Vec::new();
         match action["op"].as_str().unwrap() {
             "update_with_userstamps" => {
                 let set_bar = action["set_bar"].as_str().unwrap();
                 let stamp = plan_bulk_update(&columns, true, resolved.as_ref());
-                for (bar, rec) in &mut rows {
-                    if bar == where_bar && !rec.is_trashed() {
+                for (_, bar, rec) in &mut rows {
+                    let matches_scope = match scope {
+                        "default" => !rec.is_trashed(),
+                        "with_trashed" => true,
+                        "only_trashed" => rec.is_trashed(),
+                        other => panic!("case {id}: unknown scope `{other}`"),
+                    };
+                    if bar == where_bar && matches_scope {
                         *bar = set_bar.to_owned();
                         if let Some((_, uid)) = &stamp {
                             rec.set_updated_by(Some(uid.clone()));
@@ -368,15 +396,26 @@ fn query_scope_plans_match_php() {
             }
             "delete_with_userstamps" => {
                 let stamp = plan_bulk_delete(&columns, true, resolved.as_ref());
-                for (bar, rec) in &mut rows {
-                    if bar == where_bar && !rec.is_trashed() {
+                for (row_id, bar, rec) in &mut rows {
+                    let matches_scope = match scope {
+                        "default" => !rec.is_trashed(),
+                        "with_trashed" => true,
+                        "only_trashed" => rec.is_trashed(),
+                        other => panic!("case {id}: unknown scope `{other}`"),
+                    };
+                    if bar == where_bar && matches_scope {
                         if let Some((_, uid)) = &stamp {
                             rec.set_deleted_by(Some(uid.clone()));
+                        }
+                        if !uses_soft_deletes {
+                            let del_val = rec.deleted_by().map_or(Value::Null, FixtureId::to_json);
+                            delete_audit.push((*row_id, del_val));
                         }
                         rec.apply_delete(None);
                         affected += 1;
                     }
                 }
+                rows.retain(|(_, _, rec)| rec.exists());
             }
             other => panic!("case {id}: unknown query action `{other}`"),
         }
@@ -389,7 +428,7 @@ fn query_scope_plans_match_php() {
 
         let exp_rows = expected["rows"].as_array().unwrap();
         assert_eq!(rows.len(), exp_rows.len(), "case {id}: row count mismatch");
-        for (idx, ((bar, rec), exp_row)) in rows.iter().zip(exp_rows.iter()).enumerate() {
+        for (idx, ((_, bar, rec), exp_row)) in rows.iter().zip(exp_rows.iter()).enumerate() {
             assert_eq!(
                 bar,
                 exp_row["bar"].as_str().unwrap(),
@@ -403,6 +442,21 @@ fn query_scope_plans_match_php() {
             let actual_map = stamp_map(rec, model_kind);
             for (col, val) in &actual_map {
                 assert_eq!(val, &exp_row[*col], "case {id}: row {idx} column {col} mismatch");
+            }
+        }
+
+        if let Some(exp_audit) = expected.get("delete_audit").and_then(Value::as_array) {
+            assert_eq!(delete_audit.len(), exp_audit.len(), "case {id}: delete_audit len");
+            for ((row_id, del_by), exp_entry) in delete_audit.iter().zip(exp_audit.iter()) {
+                assert_eq!(
+                    *row_id,
+                    exp_entry["row_id"].as_u64().unwrap(),
+                    "case {id}: delete_audit.row_id"
+                );
+                assert_eq!(
+                    *del_by, exp_entry["deleted_by"],
+                    "case {id}: delete_audit.deleted_by"
+                );
             }
         }
     }

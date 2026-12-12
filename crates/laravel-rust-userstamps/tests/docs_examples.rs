@@ -111,9 +111,11 @@ async fn cookbook_recipes_compile_and_run() {
         let mut post = Userstamps::acting_as(author.id, create!(Post { title: "Spec" }))
             .await
             .unwrap();
-        Userstamps::acting_as(moderator.id, post.soft_delete())
-            .await
-            .unwrap();
+        assert!(
+            Userstamps::acting_as(moderator.id, post.soft_delete())
+                .await
+                .unwrap()
+        );
         assert_eq!(post.updated_by, Some(author.id));
         assert_eq!(post.deleted_by, Some(moderator.id));
 
@@ -125,13 +127,15 @@ async fn cookbook_recipes_compile_and_run() {
             .unwrap();
         assert_eq!(trashed.destroyer.as_ref().map(|u| u.id), Some(moderator.id));
 
-        Userstamps::acting_as(admin.id, post.restore()).await.unwrap();
+        assert!(Userstamps::acting_as(admin.id, post.restore()).await.unwrap());
         assert_eq!(post.deleted_by, None);
         assert_eq!(post.updated_by, Some(admin.id));
 
-        Userstamps::acting_as(admin.id, post.force_delete())
-            .await
-            .unwrap();
+        assert!(
+            Userstamps::acting_as(admin.id, post.force_delete())
+                .await
+                .unwrap()
+        );
         assert!(Post::find(post.id).await.unwrap().is_none());
 
         // Recipe: bulk update and bulk soft-delete

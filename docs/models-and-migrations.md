@@ -100,14 +100,16 @@ impl_userstamps!(Document, user_id = Uuid, soft_deletes);
 
 Laravel for Rust 0.3 does not yet include built-in soft deletes on `#[model]`. `UserstampsModelExt` provides the full lifecycle directly:
 
-- `model.soft_delete().await?` — stamps `deleted_by` (preserving any pre-populated non-`None` `deleted_by`), sets `deleted_at` to the current timestamp, and writes without running `Hooks::updating` so `updated_by` stays unchanged.
-- `model.restore().await?` — clears `deleted_at` and (when userstamping is enabled) clears `deleted_by` to `NULL` and updates `updated_by` to the current user if one is resolved.
-- `model.force_delete().await?` — permanently deletes the row from the database (populating in-memory `deleted_by` if `None` and soft deletes are enabled, matching PHP's `Deleting::handle` during `forceDelete()`).
+- `model.soft_delete().await?` — guards the SQL `UPDATE` with `deleted_at IS NULL`, stamps `deleted_by` (preserving any pre-populated non-`None` `deleted_by`), sets `deleted_at` to the current timestamp, and writes without running `Hooks::updating` so `updated_by` stays unchanged. Returns `Ok(true)` when a live row transitioned, or `Ok(false)` if another caller already deleted it (leaving `self` untouched in memory).
+- `model.restore().await?` — guards the SQL `UPDATE` with `deleted_at IS NOT NULL`, clears `deleted_at` and (when userstamping is enabled) clears `deleted_by` to `NULL` and updates `updated_by` to the current user if one is resolved. Returns `Ok(true)` when a trashed row was restored, or `Ok(false)` on a live/missing row (preserving `updated_by`).
+- `model.force_delete().await?` — when soft deletes are enabled and `deleted_by` is unset, persists `deleted_by` inside the same database transaction immediately before the SQL `DELETE` so delete triggers see the deleting actor, then deletes the row and returns `Ok(true)` (retaining in-memory `deleted_at`, matching Eloquent) or `Ok(false)` if no row matched.
 - `model.is_trashed()` — returns `true` when `deleted_at` is set.
 
 Calling `soft_delete()` or `restore()` on a model where `USES_SOFT_DELETES` is `false` returns an error wrapping `UserstampsError::SoftDeletesDisabled`.
 
-For queries, `UserstampsQueryExt` adds `without_trashed()` and `only_trashed()` filters alongside `update_with_userstamps(values)` and `delete_with_userstamps()`.
+For queries, `UserstampsQueryExt` adds `without_trashed()` and `only_trashed()` filters alongside `update_with_userstamps(values)` and `delete_with_userstamps()`. Both bulk methods apply directly to the query as filtered: chain `.without_trashed()` to exclude already-trashed rows, `.only_trashed()` to target trashed rows, or leave unfiltered for `withTrashed()` behaviour. On hard-deleting models that declare a `deleted_by` column, `delete_with_userstamps()` stamps `deleted_by` before `DELETE` inside one transaction.
+
+Keep `created_by`, `updated_by`, and `deleted_by` out of untrusted `#[derive(Fill)]` request input structs, because explicit creation and deletion stamps are preserved to match PHP parity (see [Security](security.md)).
 
 ## Relationships
 

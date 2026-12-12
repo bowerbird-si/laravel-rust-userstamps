@@ -27,7 +27,7 @@ command = "conformance/generate.sh"
 outputs = ["conformance/fixtures"]
 
 [fixtures]
-count = 55
+count = 60
 source = "self"
 
 [parity]
@@ -51,13 +51,14 @@ tests = [
 
 [[ability]]
 id = "stamping.create_unauthenticated_leaves_null"
-upstream = "Creating::handle($model) leaves created_by and updated_by null when unauthenticated"
+upstream = "Creating::handle($model) writes explicit NULL for created_by and updated_by when unauthenticated (overriding DB defaults)"
 status = "covered"
 core = true
 tests = [
   "crates/laravel-rust-userstamps-core/tests/conformance.rs::lifecycle_fixtures_match_php",
   "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_lifecycle_fixtures_match_php",
   "conformance/fixtures/lifecycle.json#lifecycle:create-guest",
+  "conformance/fixtures/lifecycle.json#lifecycle:create-guest-overrides-column-default",
 ]
 
 [[ability]]
@@ -141,6 +142,13 @@ tests = [
 ]
 
 [[ability]]
+id = "stamping.soft_delete_dirty_attributes"
+upstream = "Deleting::handle($model) calls $model->save() flushing unrelated dirty Eloquent attributes"
+status = "diverged"
+core = false
+reason = "Laravel for Rust 0.3 models are plain structs without `$original` dirty tracking, so `soft_delete()` writes only `deleted_at`, `deleted_by`, and `updated_at` guarded by `deleted_at IS NULL`; callers persist field edits explicitly via `model.update()`."
+
+[[ability]]
 id = "stamping.restore_clears_deleted_by"
 upstream = "Restoring::handle($model) clears deleted_by on restore and saves"
 status = "covered"
@@ -152,6 +160,7 @@ tests = [
   "conformance/fixtures/lifecycle.json#lifecycle:restore-different-user",
   "conformance/fixtures/lifecycle.json#lifecycle:restore-guest",
   "conformance/fixtures/lifecycle.json#lifecycle:restore-when-stopped",
+  "conformance/fixtures/lifecycle.json#lifecycle:restore-untrashed-clean-preserves-updated-by",
 ]
 
 [[ability]]
@@ -164,6 +173,17 @@ tests = [
   "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_lifecycle_fixtures_match_php",
   "conformance/fixtures/lifecycle.json#lifecycle:force-delete-authenticated",
   "conformance/fixtures/lifecycle.json#lifecycle:force-delete-after-soft-delete",
+  "conformance/fixtures/lifecycle.json#lifecycle:force-delete-trigger-sees-deleted-by",
+]
+
+[[ability]]
+id = "lifecycle.boot_and_register_listeners"
+upstream = "Userstamps::bootUserstamps() and Userstamps::registerListeners()"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_lifecycle_fixtures_match_php",
+  "conformance/fixtures/lifecycle.json#lifecycle:create-authenticated",
 ]
 
 # ---------------------------------------------------------------------------
@@ -206,6 +226,13 @@ tests = [
   "conformance/fixtures/columns-and-resolver.json#columns:null-deleted-only",
 ]
 
+[[ability]]
+id = "columns.standard_deleted_by_getter"
+upstream = "Userstamps::getDeletedByColumn() returns 'deleted_by' even without SoftDeletes"
+status = "diverged"
+core = false
+reason = "In Rust, `HasUserstamps::deleted_by_column()` returns a typed `Column<Self, Option<Self::UserId>>`, so standard models without a `deleted_by` field return `None` (models that include a `deleted_by` column without `deleted_at` can declare `deleted_by = deleted_by, deleted_at = none`)."
+
 # ---------------------------------------------------------------------------
 # Stamping control and soft-delete detection
 # ---------------------------------------------------------------------------
@@ -223,6 +250,13 @@ tests = [
   "conformance/fixtures/lifecycle.json#lifecycle:stop-then-start-userstamping",
   "conformance/fixtures/lifecycle.json#lifecycle:stop-before-create",
 ]
+
+[[ability]]
+id = "control.per_instance_same_key_isolation"
+upstream = "Two distinct PHP model objects for the same primary key have independent $userstamping flags"
+status = "diverged"
+core = false
+reason = "Laravel for Rust `#[model]` structs cannot hold non-column fields, so `stop_userstamping()` tracks suppression by `(model type, connection, primary key)` in non-serialized context-local memory; use `Userstamps::without_userstamping` for lexical scoping."
 
 [[ability]]
 id = "control.using_soft_deletes"
@@ -262,6 +296,16 @@ tests = [
   "conformance/fixtures/columns-and-resolver.json#resolver:custom-int-overrides-auth",
   "conformance/fixtures/columns-and-resolver.json#resolver:custom-string-uuid",
   "conformance/fixtures/columns-and-resolver.json#resolver:custom-returns-null-overrides-auth",
+]
+
+[[ability]]
+id = "resolver.evaluation_count"
+upstream = "Userstamps::getUserId() called once per unfilled column in Creating and twice in Updating"
+status = "diverged"
+core = false
+reason = "Rust evaluates the user ID resolver at most once per write operation (and zero times on create when all enabled creation stamps are explicit), avoiding redundant async lookups and inconsistent mid-operation results."
+tests = [
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::resolver_skipped_when_creation_stamps_explicit_and_single_eval_per_op",
 ]
 
 # ---------------------------------------------------------------------------
@@ -309,6 +353,13 @@ status = "diverged"
 core = false
 reason = "Laravel for Rust relationships are statically typed on the user model struct (`BelongsTo<Option<User>>` or generic `U: Model`) rather than resolved from a PHP class-name string in config."
 
+[[ability]]
+id = "relations.null_column_fallback"
+upstream = "creator()/editor()/destroyer() with null column constant falls back to Eloquent's inferred *_id foreign key"
+status = "diverged"
+core = false
+reason = "In Rust, disabling a stamp column (`created_by = none`) explicitly marks that column absent and returns `Ok(None)` from `find_creator()` instead of implicitly guessing `creator_id`."
+
 # ---------------------------------------------------------------------------
 # Bulk query helpers
 # ---------------------------------------------------------------------------
@@ -340,6 +391,8 @@ tests = [
   "conformance/fixtures/query-scope.json#query:delete-with-userstamps-unauthenticated",
   "conformance/fixtures/query-scope.json#query:delete-with-userstamps-custom-columns",
   "conformance/fixtures/query-scope.json#query:delete-with-userstamps-with-resolver",
+  "conformance/fixtures/query-scope.json#query:delete-with-userstamps-with-trashed",
+  "conformance/fixtures/query-scope.json#query:delete-with-userstamps-hard-delete-stamps-before-delete",
 ]
 
 # ---------------------------------------------------------------------------

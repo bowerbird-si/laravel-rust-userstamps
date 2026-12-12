@@ -15,7 +15,7 @@ When a custom resolver returns `None`, it overrides any authenticated user and s
 
 ## HTTP middleware and live authentication
 
-Attach `UserstampsMiddleware::<User>::new()` to your route group to capture the request's authenticated user ID before the handler runs:
+Attach `UserstampsMiddleware::<User>::new()` to session-authenticated `web` route groups. It establishes a fresh scope at the HTTP boundary so outer task-local overrides or custom resolvers never leak into nested requests:
 
 ```rust
 use laravel::Application;
@@ -33,7 +33,27 @@ fn app_with_middleware() -> laravel::foundation::ApplicationBuilder {
 }
 ```
 
-On stateless routes with no session and no request guard, `UserstampsMiddleware` checks `request.authenticated().await?` first and runs the handler as a guest (`None`) without returning an error.
+For routes authenticated by a `RequestGuard` `G` (including mixed-guard `web` routes where a browser may also send a session cookie), attach `UserstampsMiddleware::via::<G>()` after `Authenticate::via::<G>()`. It resolves `G` directly, never reads the session cookie, and replaces any outer middleware scope with a fresh scope containing only `G`'s principal:
+
+```rust
+use laravel::Application;
+use laravel::auth::Authenticate;
+use laravel_rust_userstamps::UserstampsMiddleware;
+
+fn api_route_with_guard() -> laravel::foundation::ApplicationBuilder {
+    Application::configure().with_routing(|routes, _| {
+        routes.api(|api| {
+            api.middleware(Authenticate::via::<ApiClientGuard>())
+                .middleware(UserstampsMiddleware::via::<ApiClientGuard>())
+                .group(|api| {
+                    api.post("/items", store_item);
+                });
+        });
+    })
+}
+```
+
+On stateless routes with no session and no matching request guard, `UserstampsMiddleware::<U>::new()` runs the handler as a guest (`None`) without failing.
 
 When a single handler calls `auth.login(&user)` or `auth.logout()` and then writes models in the same request, wrap those writes in `Userstamps::with_auth(auth.clone(), ...)` so each write reads `auth.id().await` live:
 
@@ -98,4 +118,6 @@ For parity with PHP's `$model->stopUserstamping()`, `$model->startUserstamping()
 - `post.is_userstamping()` — returns whether userstamping is active for `post`.
 - `Userstamps::stop_userstamping_for::<Post>()` / `start_userstamping_for::<Post>()` / `is_userstamping_for::<Post>()` — pauses or resumes all writes for model type `Post` inside the current `laravel::Context`.
 
-Per-instance and per-model imperative flags are stored as hidden values on the active `laravel::Context`, so they clear automatically when the request, command, job, or `app.scope` ends.
+Per-instance and per-model imperative flags are stored in non-serialized in-memory `laravel::context::once` memos (keyed by model type, connection name, and primary key), so they never leak into queued jobs and clear automatically when the request, command, job, or `app.scope` ends.
+
+Scoped actor and resolver bindings use `tokio::task_local!` bound to the originating `laravel::Context`. Entering a different `Application::scope`, nested request, or queued job starts clean, and plain `tokio::spawn` tasks must re-bind an actor explicitly (`Userstamps::acting_as(...)` or `Userstamps::with_user(...)`).

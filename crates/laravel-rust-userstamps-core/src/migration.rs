@@ -19,6 +19,7 @@ pub enum MigrationColumnType {
 
 /// A single column added by a userstamps migration helper.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct MigrationColumn {
     /// Column name.
     pub name: Cow<'static, str>,
@@ -26,6 +27,27 @@ pub struct MigrationColumn {
     pub column_type: MigrationColumnType,
     /// Whether the column is nullable (always `true` for standard userstamps macros).
     pub nullable: bool,
+}
+
+impl MigrationColumn {
+    /// Creates and validates a [`MigrationColumn`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UserstampsError::InvalidColumnName`] if `name` fails [`validate_column_name`].
+    pub fn new(
+        name: impl Into<Cow<'static, str>>,
+        column_type: MigrationColumnType,
+        nullable: bool,
+    ) -> Result<Self, UserstampsError> {
+        let name = name.into();
+        validate_column_name(&name)?;
+        Ok(Self {
+            name,
+            column_type,
+            nullable,
+        })
+    }
 }
 
 /// Schema migration operation corresponding to one of the PHP Blueprint macros.
@@ -36,6 +58,30 @@ pub enum MigrationOp {
     Add(Vec<MigrationColumn>),
     /// Drop one or more userstamp columns by name.
     Drop(Vec<Cow<'static, str>>),
+}
+
+impl MigrationOp {
+    /// Validates every SQL column identifier referenced by this migration operation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UserstampsError::InvalidColumnName`] if any column name fails
+    /// [`validate_column_name`].
+    pub fn validate(&self) -> Result<(), UserstampsError> {
+        match self {
+            Self::Add(columns) => {
+                for column in columns {
+                    validate_column_name(&column.name)?;
+                }
+            }
+            Self::Drop(names) => {
+                for name in names {
+                    validate_column_name(name)?;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Constructors for the 8 migration operations registered by PHP's `UserstampsServiceProvider`.

@@ -1,9 +1,11 @@
 //! Task-local and context-scoped user ID resolution and userstamping toggles.
 
 use std::any::{Any, TypeId, type_name};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::task::{Poll, Waker};
 
 use laravel::auth::{Auth, Authenticatable};
 use laravel::context::{self, Context};
@@ -112,6 +114,67 @@ impl AppResolverRegistry {
     }
 }
 
+/// In-memory per-`Context` state stored in `laravel::context::once` memos.
+///
+/// Unlike `laravel::context::add_hidden`, memoized values are NEVER serialized into queued job
+/// payloads (`laravel::queue`), so imperative suppression (`stop_userstamping` /
+/// `stop_userstamping_for`) cannot leak into background workers and drops automatically when the
+/// request or `Application::scope` ends.
+struct ContextSlot {
+    id: u64,
+    stopped_models: Mutex<HashSet<TypeId>>,
+    stopped_instances: Mutex<HashSet<(TypeId, String, String)>>,
+}
+
+static NEXT_CONTEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+impl ContextSlot {
+    fn new() -> Self {
+        Self {
+            id: NEXT_CONTEXT_ID.fetch_add(1, Ordering::Relaxed),
+            stopped_models: Mutex::new(HashSet::new()),
+            stopped_instances: Mutex::new(HashSet::new()),
+        }
+    }
+}
+
+fn lock_set<T>(mutex: &Mutex<HashSet<T>>) -> std::sync::MutexGuard<'_, HashSet<T>> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+async fn init_context_slot() -> Arc<ContextSlot> {
+    Arc::new(ContextSlot::new())
+}
+
+async fn context_slot_async() -> Option<Arc<ContextSlot>> {
+    Context::current()?;
+    Some(context::once(init_context_slot).await)
+}
+
+/// Synchronously retrieves or initializes this `Context`'s in-memory [`ContextSlot`].
+///
+/// Uses the same named `init_context_slot` function item as [`context_slot_async`] so both share
+/// the exact same `laravel::context::once` memo key (`TypeId::of::<F>()`). The future never awaits
+/// I/O and settles on its first poll; if another thread in the same `Context` is
+/// mid-initialization, a short bounded yield waits for it to settle.
+fn context_slot_sync() -> Option<Arc<ContextSlot>> {
+    Context::current()?;
+    let waker = Waker::noop();
+    let mut cx = std::task::Context::from_waker(waker);
+    for _ in 0..64 {
+        let mut fut = std::pin::pin!(context::once(init_context_slot));
+        if let Poll::Ready(slot) = fut.as_mut().poll(&mut cx) {
+            return Some(slot);
+        }
+        std::thread::yield_now();
+    }
+    None
+}
+
+async fn current_context_id_async() -> Option<u64> {
+    context_slot_async().await.map(|slot| slot.id)
+}
+
 #[derive(Clone)]
 enum AuthSlot {
     Static(Option<Arc<dyn Any + Send + Sync>>),
@@ -120,6 +183,11 @@ enum AuthSlot {
 
 #[derive(Clone, Default)]
 struct ScopeState {
+    /// The `ContextSlot::id` active when this scope was established (`None` outside any
+    /// `laravel::Context`). A scope is only visible while the active `Context` matches its origin,
+    /// preventing outer test/request/application scopes from leaking into nested requests or
+    /// applications.
+    origin_context: Option<u64>,
     auth_slots: BTreeMap<TypeId, AuthSlot>,
     guest_all: bool,
     custom_resolvers: BTreeMap<TypeId, Arc<dyn ErasedResolver>>,
@@ -131,8 +199,14 @@ tokio::task_local! {
     static SCOPE: ScopeState;
 }
 
-fn current_scope() -> ScopeState {
-    SCOPE.try_with(Clone::clone).unwrap_or_default()
+fn current_scope_for(ctx_id: Option<u64>) -> ScopeState {
+    match SCOPE.try_with(Clone::clone) {
+        Ok(state) if state.origin_context == ctx_id => state,
+        _ => ScopeState {
+            origin_context: ctx_id,
+            ..ScopeState::default()
+        },
+    }
 }
 
 fn downcast_boxed<Id: StampId>(boxed: Box<dyn Any + Send + Sync>) -> laravel::Result<Id> {
@@ -144,27 +218,24 @@ fn downcast_boxed<Id: StampId>(boxed: Box<dyn Any + Send + Sync>) -> laravel::Re
     })
 }
 
-fn model_context_key<M: Model>() -> String {
-    format!("_userstamps.model.{}", type_name::<M>())
-}
-
-fn instance_context_key<M: Model>(key_repr: &str) -> String {
-    format!("_userstamps.instance.{}:{key_repr}", type_name::<M>())
-}
-
 /// Entry point for resolving the current actor ID and controlling userstamping in async scopes.
 ///
 /// Mirrors PHP's `Mattiverse\Userstamps\Userstamps` static facade (`resolveUsing`, `getUserId`)
 /// alongside structured, concurrency-safe async scopes modeled after
 /// `laravel::model::without_events`.
+///
+/// Scoped overrides are bound to the originating `laravel::Context` so outer scopes never leak
+/// into nested requests, nested `Application::scope` calls, or queued jobs. Tasks spawned with
+/// plain `tokio::spawn` do not inherit task-local actor bindings and must re-bind an actor
+/// explicitly.
 #[derive(Clone, Copy, Debug)]
 pub struct Userstamps;
 
 impl Userstamps {
     /// Runs `future` with `user_id` bound as the active authenticated user ID for type `Id`.
     ///
-    /// Nested scopes override outer scopes and restore the previous user when `future` completes.
-    /// A custom resolver registered via [`Self::resolve_using`] or
+    /// Nested scopes within the same `Context` override outer scopes and restore the previous user
+    /// when `future` completes. A custom resolver registered via [`Self::resolve_using`] or
     /// [`crate::UserstampsServiceProvider::resolve_using`] takes precedence over the authenticated
     /// user, matching PHP's `Userstamps::resolveUsing()`.
     pub async fn acting_as<Id, F>(user_id: Id, future: F) -> F::Output
@@ -172,7 +243,8 @@ impl Userstamps {
         Id: StampId,
         F: IntoFuture,
     {
-        let mut next = current_scope();
+        let ctx_id = current_context_id_async().await;
+        let mut next = current_scope_for(ctx_id);
         next.auth_slots
             .insert(TypeId::of::<Id>(), AuthSlot::Static(Some(Arc::new(user_id))));
         SCOPE.scope(next, future.into_future()).await
@@ -185,7 +257,8 @@ impl Userstamps {
         Id: StampId,
         F: IntoFuture,
     {
-        let mut next = current_scope();
+        let ctx_id = current_context_id_async().await;
+        let mut next = current_scope_for(ctx_id);
         next.auth_slots.insert(
             TypeId::of::<Id>(),
             AuthSlot::Static(user_id.map(|id| Arc::new(id) as Arc<dyn Any + Send + Sync>)),
@@ -194,9 +267,11 @@ impl Userstamps {
     }
 
     /// Runs `future` as an unauthenticated guest (no authenticated user ID for any `Id` type),
-    /// overriding any outer [`Self::acting_as`] or [`Self::with_auth`] scope.
+    /// overriding any outer [`Self::acting_as`] or [`Self::with_auth`] scope within the same
+    /// `Context`.
     pub async fn guest<F: IntoFuture>(future: F) -> F::Output {
-        let mut next = current_scope();
+        let ctx_id = current_context_id_async().await;
+        let mut next = current_scope_for(ctx_id);
         next.auth_slots.clear();
         next.guest_all = true;
         SCOPE.scope(next, future.into_future()).await
@@ -212,7 +287,8 @@ impl Userstamps {
         U::Id: StampId,
         F: IntoFuture,
     {
-        let mut next = current_scope();
+        let ctx_id = current_context_id_async().await;
+        let mut next = current_scope_for(ctx_id);
         next.auth_slots.insert(
             TypeId::of::<U::Id>(),
             AuthSlot::Live(Arc::new(LiveAuthResolver { auth })),
@@ -231,7 +307,8 @@ impl Userstamps {
         F: Fn() -> Option<Id> + Send + Sync + 'static,
         Fut: IntoFuture,
     {
-        let mut next = current_scope();
+        let ctx_id = current_context_id_async().await;
+        let mut next = current_scope_for(ctx_id);
         next.custom_resolvers
             .insert(TypeId::of::<Id>(), sync_resolver::<Id, F>(resolver));
         SCOPE.scope(next, future.into_future()).await
@@ -245,21 +322,42 @@ impl Userstamps {
         RFut: Future<Output = laravel::Result<Option<Id>>> + Send + 'static,
         Fut: IntoFuture,
     {
-        let mut next = current_scope();
+        let ctx_id = current_context_id_async().await;
+        let mut next = current_scope_for(ctx_id);
         next.custom_resolvers
             .insert(TypeId::of::<Id>(), async_resolver::<Id, F, RFut>(resolver));
         SCOPE.scope(next, future.into_future()).await
+    }
+
+    /// Establishes a completely fresh HTTP-boundary scope containing ONLY `user_id` for `Id`,
+    /// discarding any outer task-local auth slots, custom resolvers, or suppression flags.
+    pub(crate) async fn run_in_fresh_http_scope<Id, F>(user_id: Option<Id>, future: F) -> F::Output
+    where
+        Id: StampId,
+        F: IntoFuture,
+    {
+        let ctx_id = current_context_id_async().await;
+        let mut fresh = ScopeState {
+            origin_context: ctx_id,
+            ..ScopeState::default()
+        };
+        fresh.auth_slots.insert(
+            TypeId::of::<Id>(),
+            AuthSlot::Static(user_id.map(|id| Arc::new(id) as Arc<dyn Any + Send + Sync>)),
+        );
+        SCOPE.scope(fresh, future.into_future()).await
     }
 
     /// Resolves the active user ID for type `Id` (`Userstamps::getUserId()` in PHP).
     ///
     /// Resolution precedence:
     /// 1. Active task-local custom resolver from [`Self::resolve_using`] or
-    ///    [`Self::resolve_using_async`].
+    ///    [`Self::resolve_using_async`] (bound to the current `Context`).
     /// 2. Application-level custom resolver registered via
     ///    [`crate::UserstampsServiceProvider::resolve_using`] (when inside a [`Context`]).
     /// 3. Active task-local authenticated user from [`crate::UserstampsMiddleware`],
-    ///    [`Self::with_auth`], [`Self::acting_as`], [`Self::with_user`], or [`Self::guest`].
+    ///    [`crate::UserstampsMiddlewareVia`], [`Self::with_auth`], [`Self::acting_as`],
+    ///    [`Self::with_user`], or [`Self::guest`] (bound to the current `Context`).
     /// 4. `None` (unauthenticated).
     ///
     /// # Errors
@@ -267,7 +365,8 @@ impl Userstamps {
     /// Propagates errors returned by an async custom resolver or [`Auth::id`].
     pub async fn get_user_id<Id: StampId>() -> laravel::Result<Option<Id>> {
         let type_id = TypeId::of::<Id>();
-        let scope = current_scope();
+        let ctx_id = current_context_id_async().await;
+        let scope = current_scope_for(ctx_id);
 
         if let Some(custom) = scope.custom_resolvers.get(&type_id) {
             return match custom.resolve().await? {
@@ -300,94 +399,121 @@ impl Userstamps {
         }
     }
 
-    /// Runs `future` with automatic userstamping disabled for all models.
+    /// Runs `future` with automatic userstamping disabled for all models within the current
+    /// `Context`.
     pub async fn without_userstamping<F: IntoFuture>(future: F) -> F::Output {
-        let mut next = current_scope();
+        let ctx_id = current_context_id_async().await;
+        let mut next = current_scope_for(ctx_id);
         next.stamping_all = Some(false);
         next.stamping_models.clear();
         SCOPE.scope(next, future.into_future()).await
     }
 
     /// Runs `future` with automatic userstamping enabled for all models, overriding any outer
-    /// [`Self::without_userstamping`] scope.
+    /// [`Self::without_userstamping`] scope within the current `Context`.
     pub async fn with_userstamping<F: IntoFuture>(future: F) -> F::Output {
-        let mut next = current_scope();
+        let ctx_id = current_context_id_async().await;
+        let mut next = current_scope_for(ctx_id);
         next.stamping_all = Some(true);
         next.stamping_models.clear();
         SCOPE.scope(next, future.into_future()).await
     }
 
-    /// Runs `future` with automatic userstamping disabled for model `M`.
+    /// Runs `future` with automatic userstamping disabled for model `M` within the current
+    /// `Context`.
     pub async fn without_userstamping_for<M: Model, F: IntoFuture>(future: F) -> F::Output {
-        let mut next = current_scope();
+        let ctx_id = current_context_id_async().await;
+        let mut next = current_scope_for(ctx_id);
         next.stamping_models.insert(TypeId::of::<M>(), false);
         SCOPE.scope(next, future.into_future()).await
     }
 
     /// Runs `future` with automatic userstamping enabled for model `M`, overriding any outer
-    /// suppression for `M`.
+    /// suppression for `M` within the current `Context`.
     pub async fn with_userstamping_for<M: Model, F: IntoFuture>(future: F) -> F::Output {
-        let mut next = current_scope();
+        let ctx_id = current_context_id_async().await;
+        let mut next = current_scope_for(ctx_id);
         next.stamping_models.insert(TypeId::of::<M>(), true);
         SCOPE.scope(next, future.into_future()).await
     }
 
     /// Disables userstamping for model type `M` in the current [`Context`].
     ///
-    /// Takes effect until [`Self::start_userstamping_for`] is called or the current context ends.
-    /// Does nothing when called outside a Laravel [`Context`].
+    /// Stored in non-serialized in-memory context memos, so it never propagates to queued jobs
+    /// and clears automatically when the current request, command, job, or `Application::scope`
+    /// ends. Does nothing when called outside a Laravel [`Context`].
     pub fn stop_userstamping_for<M: Model>() {
-        if Context::current().is_some() {
-            context::add_hidden(&model_context_key::<M>(), false);
+        if let Some(slot) = context_slot_sync() {
+            lock_set(&slot.stopped_models).insert(TypeId::of::<M>());
         }
     }
 
     /// Re-enables userstamping for model type `M` in the current [`Context`].
     pub fn start_userstamping_for<M: Model>() {
-        if Context::current().is_some() {
-            context::forget_hidden(&model_context_key::<M>());
+        if let Some(slot) = context_slot_sync() {
+            lock_set(&slot.stopped_models).remove(&TypeId::of::<M>());
         }
     }
 
     /// Returns whether userstamping is currently enabled for model type `M`.
     #[must_use]
     pub fn is_userstamping_for<M: Model>() -> bool {
-        let scope = current_scope();
+        let slot = context_slot_sync();
+        let ctx_id = slot.as_ref().map(|s| s.id);
+        let scope = current_scope_for(ctx_id);
         if let Some(&flag) = scope.stamping_models.get(&TypeId::of::<M>()) {
             return flag;
         }
         if let Some(flag) = scope.stamping_all {
             return flag;
         }
-        !(Context::current().is_some()
-            && context::get_hidden::<bool>(&model_context_key::<M>()) == Some(false))
+        if let Some(slot) = slot
+            && lock_set(&slot.stopped_models).contains(&TypeId::of::<M>())
+        {
+            return false;
+        }
+        true
     }
 
-    pub(crate) fn stop_instance<M: Model>(key_repr: &str) {
-        if Context::current().is_some() {
-            context::add_hidden(&instance_context_key::<M>(key_repr), false);
+    pub(crate) fn stop_instance<M: Model>(connection: &str, key_repr: &str) {
+        if let Some(slot) = context_slot_sync() {
+            lock_set(&slot.stopped_instances).insert((
+                TypeId::of::<M>(),
+                connection.to_owned(),
+                key_repr.to_owned(),
+            ));
         }
     }
 
-    pub(crate) fn start_instance<M: Model>(key_repr: &str) {
-        if Context::current().is_some() {
-            context::forget_hidden(&instance_context_key::<M>(key_repr));
+    pub(crate) fn start_instance<M: Model>(connection: &str, key_repr: &str) {
+        if let Some(slot) = context_slot_sync() {
+            lock_set(&slot.stopped_instances).remove(&(
+                TypeId::of::<M>(),
+                connection.to_owned(),
+                key_repr.to_owned(),
+            ));
         }
     }
 
-    pub(crate) fn is_instance_userstamping<M: Model>(key_repr: &str) -> bool {
-        let scope = current_scope();
+    pub(crate) fn is_instance_userstamping<M: Model>(connection: &str, key_repr: &str) -> bool {
+        let slot = context_slot_sync();
+        let ctx_id = slot.as_ref().map(|s| s.id);
+        let scope = current_scope_for(ctx_id);
         if let Some(&flag) = scope.stamping_models.get(&TypeId::of::<M>()) {
             return flag;
         }
         if let Some(flag) = scope.stamping_all {
             return flag;
         }
-        if Context::current().is_some() {
-            if context::get_hidden::<bool>(&model_context_key::<M>()) == Some(false) {
+        if let Some(slot) = slot {
+            if lock_set(&slot.stopped_models).contains(&TypeId::of::<M>()) {
                 return false;
             }
-            if context::get_hidden::<bool>(&instance_context_key::<M>(key_repr)) == Some(false) {
+            if lock_set(&slot.stopped_instances).contains(&(
+                TypeId::of::<M>(),
+                connection.to_owned(),
+                key_repr.to_owned(),
+            )) {
                 return false;
             }
         }

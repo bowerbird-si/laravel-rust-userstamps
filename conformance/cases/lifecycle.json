@@ -221,6 +221,35 @@
         { "op": "auth", "user_id": 1 },
         { "op": "create_stopped", "bar": "alpha" }
       ]
+    },
+    {
+      "id": "lifecycle:create-guest-overrides-column-default",
+      "model": "defaults",
+      "steps": [
+        { "op": "auth", "user_id": null },
+        { "op": "create", "bar": "alpha" }
+      ]
+    },
+    {
+      "id": "lifecycle:restore-untrashed-clean-preserves-updated-by",
+      "model": "soft_deletes",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha" },
+        { "op": "reload" },
+        { "op": "auth", "user_id": 2 },
+        { "op": "restore" }
+      ]
+    },
+    {
+      "id": "lifecycle:force-delete-trigger-sees-deleted-by",
+      "model": "soft_deletes",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha" },
+        { "op": "auth", "user_id": 2 },
+        { "op": "force_delete" }
+      ]
     }
   ]
 }

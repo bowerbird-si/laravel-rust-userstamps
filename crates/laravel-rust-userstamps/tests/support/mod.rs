@@ -7,7 +7,14 @@ use laravel::config::database::ConnectionConfig;
 use laravel::db;
 use laravel::foundation::ApplicationBuilder;
 
-pub const TEST_TABLES: [&str; 4] = ["uuid_foos", "foos", "users", "migration_target"];
+pub const TEST_TABLES: [&str; 6] = [
+    "delete_audit",
+    "default_foos",
+    "uuid_foos",
+    "foos",
+    "users",
+    "migration_target",
+];
 
 #[derive(Clone, Copy, Debug)]
 pub enum Backend {

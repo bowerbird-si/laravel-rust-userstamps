@@ -93,8 +93,14 @@ pub trait UserstampsBlueprintExt {
     /// Returns [`UserstampsError::InvalidColumnName`] if `deleted_by` is invalid.
     fn userstamps_uuid_soft_deletes_with(&mut self, deleted_by: &str) -> Result<(), UserstampsError>;
 
-    /// Applies a [`MigrationOp`] produced by [`laravel_rust_userstamps_core::MigrationSpec`].
-    fn apply_userstamps_migration(&mut self, op: &MigrationOp);
+    /// Validates and applies a [`MigrationOp`] produced by
+    /// [`laravel_rust_userstamps_core::MigrationSpec`] or constructed manually.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UserstampsError::InvalidColumnName`] if any column name in `op` fails
+    /// [`validate_column_name`].
+    fn apply_userstamps_migration(&mut self, op: &MigrationOp) -> Result<(), UserstampsError>;
 }
 
 impl UserstampsBlueprintExt for Blueprint {
@@ -160,7 +166,8 @@ impl UserstampsBlueprintExt for Blueprint {
         Ok(())
     }
 
-    fn apply_userstamps_migration(&mut self, op: &MigrationOp) {
+    fn apply_userstamps_migration(&mut self, op: &MigrationOp) -> Result<(), UserstampsError> {
+        op.validate()?;
         match op {
             MigrationOp::Add(columns) => {
                 for column in columns {
@@ -180,5 +187,6 @@ impl UserstampsBlueprintExt for Blueprint {
             }
             _ => {}
         }
+        Ok(())
     }
 }

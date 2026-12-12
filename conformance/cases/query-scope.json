@@ -118,6 +118,31 @@
         "resolver": 3,
         "where_bar": "match"
       }
+    },
+    {
+      "id": "query:delete-with-userstamps-with-trashed",
+      "model": "soft_deletes",
+      "seed": [
+        { "auth": 1, "bar": "match", "soft_delete_as": 2 }
+      ],
+      "action": {
+        "op": "delete_with_userstamps",
+        "scope": "with_trashed",
+        "auth": 3,
+        "where_bar": "match"
+      }
+    },
+    {
+      "id": "query:delete-with-userstamps-hard-delete-stamps-before-delete",
+      "model": "standard",
+      "seed": [
+        { "auth": 1, "bar": "match" }
+      ],
+      "action": {
+        "op": "delete_with_userstamps",
+        "auth": 2,
+        "where_bar": "match"
+      }
     }
   ]
 }

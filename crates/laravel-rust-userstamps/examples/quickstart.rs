@@ -77,11 +77,11 @@ async fn main() -> laravel::Result<()> {
         assert_eq!(post.created_by, Some(author.id));
         assert_eq!(post.updated_by, Some(editor.id));
 
-        Userstamps::acting_as(editor.id, post.soft_delete()).await?;
+        assert!(Userstamps::acting_as(editor.id, post.soft_delete()).await?);
         assert_eq!(post.deleted_by, Some(editor.id));
         assert_eq!(post.updated_by, Some(editor.id));
 
-        Userstamps::acting_as(author.id, post.restore()).await?;
+        assert!(Userstamps::acting_as(author.id, post.restore()).await?);
         assert_eq!(post.deleted_by, None);
         assert_eq!(post.updated_by, Some(author.id));
 

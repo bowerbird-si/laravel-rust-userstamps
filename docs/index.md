@@ -12,5 +12,6 @@ The package hooks into Laravel for Rust 0.3 model writes to record which user cr
 | Follow end-to-end recipes for HTTP handlers, soft deletes, bulk writes, and seeding | [Cookbook](cookbook.md) |
 | Map PHP `wildside/userstamps` calls and deliberate differences to Rust | [Migrating from PHP](migrating-from-php.md) |
 | Diagnose common setup, driver feature, and stamping errors | [Troubleshooting](troubleshooting.md) |
+| Review trust boundaries, isolation guarantees, and application rules | [Security](security.md) |
 
 Community package, not affiliated with Laravel.

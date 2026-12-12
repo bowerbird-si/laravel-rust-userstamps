@@ -6,13 +6,18 @@
 use crate::{ColumnConfig, UserstampsError};
 
 /// Column assignments decided for a model creation event (`Creating::handle` in PHP).
+///
+/// `Some((col, Some(id)))` writes the resolved user ID; `Some((col, None))` writes an explicit SQL
+/// `NULL` (overriding any non-null database column default on guest creation, matching PHP); `None`
+/// leaves the column untouched (when userstamping is stopped, the column is disabled, or the
+/// caller already provided an explicit value).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct CreatingPlan<'a, Id> {
-    /// Column name and user ID to write for `created_by`, if any.
-    pub set_created_by: Option<(&'a str, Id)>,
-    /// Column name and user ID to write for `updated_by`, if any.
-    pub set_updated_by: Option<(&'a str, Id)>,
+    /// Column name and optional user ID to write for `created_by`, if any.
+    pub set_created_by: Option<(&'a str, Option<Id>)>,
+    /// Column name and optional user ID to write for `updated_by`, if any.
+    pub set_updated_by: Option<(&'a str, Option<Id>)>,
 }
 
 impl<Id> Default for CreatingPlan<'_, Id> {
@@ -110,9 +115,10 @@ impl<Id> RestoringPlan<'_, Id> {
 /// Mirrors PHP's exact conditions:
 /// - If `userstamping` is `false` or `columns.created_by()` is `None`, returns an empty plan
 ///   (neither `created_by` nor `updated_by` is set on create).
-/// - If `current_created_by` is `None` and `resolved_user` is `Some`, schedules `created_by`.
-/// - If `columns.updated_by()` is `Some`, `current_updated_by` is `None`, and `resolved_user` is
-///   `Some`, schedules `updated_by`.
+/// - If `current_created_by` is `None`, schedules `(created_col, resolved_user.cloned())` — writing
+///   an explicit `None` (`NULL`) on guest creation so database defaults cannot supply an actor.
+/// - If `columns.updated_by()` is `Some` and `current_updated_by` is `None`, schedules
+///   `(updated_col, resolved_user.cloned())`.
 /// - Pre-populated non-`None` values are preserved.
 ///
 /// ```
@@ -120,13 +126,18 @@ impl<Id> RestoringPlan<'_, Id> {
 ///
 /// let cols = ColumnConfig::default();
 /// let plan = plan_creating(&cols, true, None, None, Some(&1_i64));
-/// assert_eq!(plan.set_created_by, Some(("created_by", 1)));
-/// assert_eq!(plan.set_updated_by, Some(("updated_by", 1)));
+/// assert_eq!(plan.set_created_by, Some(("created_by", Some(1))));
+/// assert_eq!(plan.set_updated_by, Some(("updated_by", Some(1))));
+///
+/// // Guest creation writes explicit NULLs to override any database column defaults.
+/// let guest = plan_creating(&cols, true, None, None, None::<&i64>);
+/// assert_eq!(guest.set_created_by, Some(("created_by", None)));
+/// assert_eq!(guest.set_updated_by, Some(("updated_by", None)));
 ///
 /// // Pre-populated created_by is preserved while updated_by is filled.
 /// let plan = plan_creating(&cols, true, Some(&2_i64), None, Some(&1_i64));
 /// assert_eq!(plan.set_created_by, None);
-/// assert_eq!(plan.set_updated_by, Some(("updated_by", 1)));
+/// assert_eq!(plan.set_updated_by, Some(("updated_by", Some(1))));
 /// ```
 #[must_use]
 pub fn plan_creating<'a, Id: Clone>(
@@ -144,15 +155,13 @@ pub fn plan_creating<'a, Id: Clone>(
     }
 
     let set_created_by = if current_created_by.is_none() {
-        resolved_user.cloned().map(|id| (created_col, id))
+        Some((created_col, resolved_user.cloned()))
     } else {
         None
     };
 
     let set_updated_by = match columns.updated_by() {
-        Some(updated_col) if current_updated_by.is_none() => {
-            resolved_user.cloned().map(|id| (updated_col, id))
-        }
+        Some(updated_col) if current_updated_by.is_none() => Some((updated_col, resolved_user.cloned())),
         _ => None,
     };
 
@@ -471,11 +480,11 @@ impl<Id: Clone> StampRecord<Id> {
             self.updated_by.as_ref(),
             resolved_user,
         );
-        if let Some((_, id)) = plan.set_created_by {
-            self.created_by = Some(id);
+        if let Some((_, val)) = plan.set_created_by {
+            self.created_by = val;
         }
-        if let Some((_, id)) = plan.set_updated_by {
-            self.updated_by = Some(id);
+        if let Some((_, val)) = plan.set_updated_by {
+            self.updated_by = val;
         }
         self.exists = true;
         self.trashed = false;
@@ -522,6 +531,8 @@ impl<Id: Clone> StampRecord<Id> {
     /// Applies the restore lifecycle rules (`Restoring::handle` plus `Updating::handle` on save in
     /// PHP).
     ///
+    /// Restoring a clean, untrashed record is a no-op and preserves `updated_by`.
+    ///
     /// # Errors
     ///
     /// Returns [`UserstampsError::SoftDeletesDisabled`] when called on a record without soft
@@ -529,6 +540,9 @@ impl<Id: Clone> StampRecord<Id> {
     pub fn apply_restore(&mut self, resolved_user: Option<&Id>) -> Result<(), UserstampsError> {
         if !self.uses_soft_deletes {
             return Err(UserstampsError::SoftDeletesDisabled);
+        }
+        if !self.trashed {
+            return Ok(());
         }
         let plan = plan_restoring(&self.columns, self.userstamping, true, resolved_user);
         if plan.clear_deleted_by.is_some() {
@@ -545,7 +559,8 @@ impl<Id: Clone> StampRecord<Id> {
     /// PHP).
     ///
     /// Runs `Deleting::handle` on the in-memory `deleted_by` column when soft deletes are enabled
-    /// (preserving any existing `deleted_by`), then removes the record (`exists = false`).
+    /// (preserving any existing `deleted_by`), removes the record (`exists = false`), and retains
+    /// the in-memory `trashed` state matching Eloquent.
     pub fn apply_force_delete(&mut self, resolved_user: Option<&Id>) {
         if self.uses_soft_deletes {
             let plan = plan_deleting(
@@ -560,6 +575,5 @@ impl<Id: Clone> StampRecord<Id> {
             }
         }
         self.exists = false;
-        self.trashed = false;
     }
 }

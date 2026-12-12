@@ -137,6 +137,15 @@ class UuidSoftDeletesFoo extends Model
     protected $guarded = [];
 }
 
+class DefaultColumnsFoo extends Model
+{
+    use UserstampsTrait;
+
+    public $timestamps = false;
+    protected $table = 'default_foos';
+    protected $guarded = [];
+}
+
 function resetResolver(): void
 {
     $reset = Closure::bind(static function (): void {
@@ -157,6 +166,7 @@ function modelClass(string $name): string
         'null_updated_only' => NullUpdatedOnlyFoo::class,
         'null_deleted_only' => NullDeletedOnlyFoo::class,
         'uuid_soft_deletes' => UuidSoftDeletesFoo::class,
+        'defaults' => DefaultColumnsFoo::class,
         default => throw new InvalidArgumentException("unknown model {$name}"),
     };
 }
@@ -164,6 +174,10 @@ function modelClass(string $name): string
 function setupTables(Capsule $capsule): void
 {
     $schema = $capsule->schema();
+    $conn = $capsule->getConnection();
+    $conn->unprepared('DROP TRIGGER IF EXISTS foos_after_delete');
+    $schema->dropIfExists('delete_audit');
+    $schema->dropIfExists('default_foos');
     $schema->dropIfExists('uuid_foos');
     $schema->dropIfExists('foos');
     $schema->dropIfExists('users');
@@ -187,6 +201,26 @@ function setupTables(Capsule $capsule): void
         $table->unsignedBigInteger('alt_deleted_by')->nullable();
     });
 
+    $schema->create('default_foos', function (Blueprint $table): void {
+        $table->increments('id');
+        $table->string('bar');
+        $table->softDeletes();
+        $table->unsignedBigInteger('created_by')->nullable()->default(99);
+        $table->unsignedBigInteger('updated_by')->nullable()->default(99);
+        $table->unsignedBigInteger('deleted_by')->nullable()->default(99);
+    });
+
+    $schema->create('delete_audit', function (Blueprint $table): void {
+        $table->increments('id');
+        $table->unsignedBigInteger('row_id');
+        $table->unsignedBigInteger('deleted_by')->nullable();
+    });
+
+    $conn->unprepared(
+        'CREATE TRIGGER foos_after_delete AFTER DELETE ON foos '
+        . 'BEGIN INSERT INTO delete_audit (row_id, deleted_by) VALUES (OLD.id, OLD.deleted_by); END'
+    );
+
     $schema->create('uuid_foos', function (Blueprint $table): void {
         $table->increments('id');
         $table->string('bar');
@@ -205,7 +239,7 @@ function setupTables(Capsule $capsule): void
 /** @return array<string, mixed> */
 function stampValues(Model $model, string $modelKind): array
 {
-    if ($modelKind === 'uuid_soft_deletes') {
+    if ($modelKind === 'uuid_soft_deletes' || $modelKind === 'defaults') {
         return [
             'created_by' => $model->getAttribute('created_by'),
             'updated_by' => $model->getAttribute('updated_by'),
@@ -239,7 +273,7 @@ function dbSnapshot(Capsule $capsule, string $table, int $id, string $modelKind)
         'deleted_by' => $row->deleted_by,
     ];
 
-    if ($modelKind !== 'uuid_soft_deletes') {
+    if ($modelKind !== 'uuid_soft_deletes' && $modelKind !== 'defaults') {
         $base['alt_created_by'] = $row->alt_created_by;
         $base['alt_updated_by'] = $row->alt_updated_by;
         $base['alt_deleted_by'] = $row->alt_deleted_by;
@@ -365,6 +399,12 @@ function runLifecycleCase(Capsule $capsule, FakeAuthManager $auth, array $case):
                 ];
                 break;
 
+            case 'reload':
+                assert($model !== null);
+                $model = $class::withTrashed()->find($model->getKey());
+                assert($model !== null);
+                break;
+
             case 'restore':
                 assert($model !== null);
                 $model->restore();
@@ -384,11 +424,13 @@ function runLifecycleCase(Capsule $capsule, FakeAuthManager $auth, array $case):
                 $id = (int) $model->getKey();
                 $model->forceDelete();
                 $db = dbSnapshot($capsule, $table, $id, $case['model']);
+                $auditRow = $capsule->getConnection()->table('delete_audit')->where('row_id', $id)->first();
                 $stepOutputs[] = [
                     'op' => $op,
                     'is_userstamping' => $model->isUserstamping(),
                     'exists_in_db' => $db !== null,
-                    'trashed' => false,
+                    'trashed' => method_exists($model, 'trashed') ? $model->trashed() : false,
+                    'trigger_deleted_by' => $auditRow?->deleted_by,
                     'memory' => stampValues($model, $case['model']),
                     'db' => $db,
                 ];
@@ -480,7 +522,15 @@ function runQueryScopeCase(Capsule $capsule, FakeAuthManager $auth, array $case)
         } else {
             $auth->loginUsingId($row['auth']);
         }
-        $class::create(['bar' => $row['bar']]);
+        $created = $class::create(['bar' => $row['bar']]);
+        if (array_key_exists('soft_delete_as', $row)) {
+            if ($row['soft_delete_as'] === null) {
+                $auth->logout();
+            } else {
+                $auth->loginUsingId($row['soft_delete_as']);
+            }
+            $created->delete();
+        }
     }
 
     $action = $case['action'];
@@ -494,11 +544,17 @@ function runQueryScopeCase(Capsule $capsule, FakeAuthManager $auth, array $case)
         Userstamps::resolveUsing(static fn () => $val);
     }
 
+    $scope = $action['scope'] ?? 'default';
+    $query = match ($scope) {
+        'default' => $class::where('bar', $action['where_bar']),
+        'with_trashed' => $class::withTrashed()->where('bar', $action['where_bar']),
+        'only_trashed' => $class::onlyTrashed()->where('bar', $action['where_bar']),
+        default => throw new InvalidArgumentException("unknown query scope {$scope}"),
+    };
+
     $affected = match ($action['op']) {
-        'update_with_userstamps' => $class::where('bar', $action['where_bar'])
-            ->updateWithUserstamps(['bar' => $action['set_bar']]),
-        'delete_with_userstamps' => $class::where('bar', $action['where_bar'])
-            ->deleteWithUserstamps(),
+        'update_with_userstamps' => $query->updateWithUserstamps(['bar' => $action['set_bar']]),
+        'delete_with_userstamps' => $query->deleteWithUserstamps(),
         default => throw new InvalidArgumentException("unknown query action {$action['op']}"),
     };
 
@@ -517,10 +573,23 @@ function runQueryScopeCase(Capsule $capsule, FakeAuthManager $auth, array $case)
         ];
     }
 
-    return [
+    $result = [
         'affected' => (int) $affected,
         'rows' => $rows,
     ];
+
+    $auditRows = [];
+    foreach ($capsule->getConnection()->table('delete_audit')->orderBy('id')->get() as $a) {
+        $auditRows[] = [
+            'row_id' => (int) $a->row_id,
+            'deleted_by' => $a->deleted_by,
+        ];
+    }
+    if (! empty($auditRows)) {
+        $result['delete_audit'] = $auditRows;
+    }
+
+    return $result;
 }
 
 /** @param array<string, mixed> $case */
