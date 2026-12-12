@@ -582,14 +582,17 @@ impl<M: HasUserstamps> UserstampsModelExt for M {
 
     async fn force_delete(&mut self) -> laravel::Result<bool> {
         let columns = Self::column_config().map_err(core_err)?;
+        // Always compute the candidate actor from the active scope (not from a potentially stale
+        // in-memory `self.deleted_by_value()`), and let the SQL `WHERE deleted_by IS NULL`
+        // predicate inside the transaction decide based on the persisted row.
         let pre_delete_stamp: Option<(&'static str, Self::UserId)> = if Self::USES_SOFT_DELETES {
             let active = self.is_userstamping();
-            let resolved = if active && columns.deleted_by().is_some() && self.deleted_by_value().is_none() {
+            let resolved = if active && columns.deleted_by().is_some() {
                 Userstamps::get_user_id::<Self::UserId>().await?
             } else {
                 None
             };
-            let plan = plan_deleting(&columns, active, true, self.deleted_by_value(), resolved.as_ref());
+            let plan = plan_deleting(&columns, active, true, None, resolved.as_ref());
             match (Self::deleted_by_column(), plan.set_deleted_by) {
                 (Some(col), Some((_, id))) => Some((col.name(), id)),
                 _ => None,
@@ -605,26 +608,32 @@ impl<M: HasUserstamps> UserstampsModelExt for M {
         let key_col_name = Self::META.key.name();
         let stamp_for_tx = pre_delete_stamp.clone();
 
-        let affected: u64 = conn
+        let (stamped, deleted): (u64, u64) = conn
             .transaction(async move |_| {
-                if let Some((del_col, id)) = stamp_for_tx {
+                let stamped = if let Some((del_col, id)) = stamp_for_tx {
                     table_for::<Self>()?
                         .filter(col(key_col_name).eq(key_value.clone()) & col(del_col).is_null())
                         .update(Values::new().set(del_col, Some(id)))
-                        .await?;
-                }
-                table_for::<Self>()?
+                        .await?
+                } else {
+                    0
+                };
+                let deleted = table_for::<Self>()?
                     .filter(col(key_col_name).eq(key_value))
                     .delete()
-                    .await
+                    .await?;
+                Ok((stamped, deleted))
             })
             .await?;
 
-        if affected == 0 {
+        if deleted == 0 {
             return Ok(false);
         }
 
-        if let Some((_, id)) = pre_delete_stamp {
+        // Only update in-memory `deleted_by` when the conditional stamp UPDATE actually wrote it.
+        if stamped > 0
+            && let Some((_, id)) = pre_delete_stamp
+        {
             self.set_deleted_by_value(Some(id));
         }
         // Retain in-memory `deleted_at` after force_delete, matching Eloquent's `forceDelete()`.

@@ -33,7 +33,7 @@ fn app_with_middleware() -> laravel::foundation::ApplicationBuilder {
 }
 ```
 
-For routes authenticated by a `RequestGuard` `G` (including mixed-guard `web` routes where a browser may also send a session cookie), attach `UserstampsMiddleware::via::<G>()` after `Authenticate::via::<G>()`. It resolves `G` directly, never reads the session cookie, and replaces any outer middleware scope with a fresh scope containing only `G`'s principal:
+For routes authenticated by a `RequestGuard` `G` (including mixed-guard `web` routes where a browser may also send a session cookie), attach `UserstampsMiddleware::authenticate_via::<G>()` (which authenticates via `G` once, rejects guests with `401`, and stamps `G`'s principal in a fresh scope without ever reading a session cookie), or attach `UserstampsMiddleware::via::<G>()` after `Authenticate::via::<G>()` on stateless routes (which reuses the cached principal without re-running `G`):
 
 ```rust
 use laravel::Application;

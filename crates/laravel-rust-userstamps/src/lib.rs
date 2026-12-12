@@ -68,7 +68,7 @@ pub use laravel_rust_userstamps_core::{
     plan_bulk_update, plan_creating, plan_deleting, plan_restoring, plan_updating, validate_column_name,
 };
 
-pub use self::middleware::{UserstampsMiddleware, UserstampsMiddlewareVia};
+pub use self::middleware::{AuthenticateAndStampVia, UserstampsMiddleware, UserstampsMiddlewareVia};
 pub use self::migration::UserstampsBlueprintExt;
 pub use self::model::{
     HasUserstamps, StampId, UserstampsModelExt, UserstampsQueryExt, creating, deleting, updating,

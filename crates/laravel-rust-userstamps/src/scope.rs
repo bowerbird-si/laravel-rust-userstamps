@@ -151,24 +151,36 @@ async fn context_slot_async() -> Option<Arc<ContextSlot>> {
     Some(context::once(init_context_slot).await)
 }
 
+enum ContextLookup {
+    /// No active `laravel::Context`.
+    NoContext,
+    /// Active `laravel::Context` with its initialized slot.
+    Ready(Arc<ContextSlot>),
+    /// An active `laravel::Context` exists, but its memo slot is still initializing on another
+    /// thread. Must never be treated as `NoContext`.
+    Contended,
+}
+
 /// Synchronously retrieves or initializes this `Context`'s in-memory [`ContextSlot`].
 ///
 /// Uses the same named `init_context_slot` function item as [`context_slot_async`] so both share
-/// the exact same `laravel::context::once` memo key (`TypeId::of::<F>()`). The future never awaits
-/// I/O and settles on its first poll; if another thread in the same `Context` is
-/// mid-initialization, a short bounded yield waits for it to settle.
-fn context_slot_sync() -> Option<Arc<ContextSlot>> {
-    Context::current()?;
+/// the exact same `laravel::context::once` memo key (`TypeId::of::<F>()`). Distinguishes
+/// [`ContextLookup::NoContext`] from [`ContextLookup::Contended`] so contention inside an active
+/// context can never accidentally match an outer `origin_context == None` scope.
+fn context_slot_sync() -> ContextLookup {
+    if Context::current().is_none() {
+        return ContextLookup::NoContext;
+    }
     let waker = Waker::noop();
     let mut cx = std::task::Context::from_waker(waker);
     for _ in 0..64 {
         let mut fut = std::pin::pin!(context::once(init_context_slot));
         if let Poll::Ready(slot) = fut.as_mut().poll(&mut cx) {
-            return Some(slot);
+            return ContextLookup::Ready(slot);
         }
         std::thread::yield_now();
     }
-    None
+    ContextLookup::Contended
 }
 
 async fn current_context_id_async() -> Option<u64> {
@@ -443,14 +455,14 @@ impl Userstamps {
     /// and clears automatically when the current request, command, job, or `Application::scope`
     /// ends. Does nothing when called outside a Laravel [`Context`].
     pub fn stop_userstamping_for<M: Model>() {
-        if let Some(slot) = context_slot_sync() {
+        if let ContextLookup::Ready(slot) = context_slot_sync() {
             lock_set(&slot.stopped_models).insert(TypeId::of::<M>());
         }
     }
 
     /// Re-enables userstamping for model type `M` in the current [`Context`].
     pub fn start_userstamping_for<M: Model>() {
-        if let Some(slot) = context_slot_sync() {
+        if let ContextLookup::Ready(slot) = context_slot_sync() {
             lock_set(&slot.stopped_models).remove(&TypeId::of::<M>());
         }
     }
@@ -458,9 +470,14 @@ impl Userstamps {
     /// Returns whether userstamping is currently enabled for model type `M`.
     #[must_use]
     pub fn is_userstamping_for<M: Model>() -> bool {
-        let slot = context_slot_sync();
-        let ctx_id = slot.as_ref().map(|s| s.id);
-        let scope = current_scope_for(ctx_id);
+        let (slot, scope) = match context_slot_sync() {
+            ContextLookup::NoContext => (None, current_scope_for(None)),
+            ContextLookup::Ready(slot) => {
+                let scope = current_scope_for(Some(slot.id));
+                (Some(slot), scope)
+            }
+            ContextLookup::Contended => return true,
+        };
         if let Some(&flag) = scope.stamping_models.get(&TypeId::of::<M>()) {
             return flag;
         }
@@ -476,7 +493,7 @@ impl Userstamps {
     }
 
     pub(crate) fn stop_instance<M: Model>(connection: &str, key_repr: &str) {
-        if let Some(slot) = context_slot_sync() {
+        if let ContextLookup::Ready(slot) = context_slot_sync() {
             lock_set(&slot.stopped_instances).insert((
                 TypeId::of::<M>(),
                 connection.to_owned(),
@@ -486,7 +503,7 @@ impl Userstamps {
     }
 
     pub(crate) fn start_instance<M: Model>(connection: &str, key_repr: &str) {
-        if let Some(slot) = context_slot_sync() {
+        if let ContextLookup::Ready(slot) = context_slot_sync() {
             lock_set(&slot.stopped_instances).remove(&(
                 TypeId::of::<M>(),
                 connection.to_owned(),
@@ -496,9 +513,14 @@ impl Userstamps {
     }
 
     pub(crate) fn is_instance_userstamping<M: Model>(connection: &str, key_repr: &str) -> bool {
-        let slot = context_slot_sync();
-        let ctx_id = slot.as_ref().map(|s| s.id);
-        let scope = current_scope_for(ctx_id);
+        let (slot, scope) = match context_slot_sync() {
+            ContextLookup::NoContext => (None, current_scope_for(None)),
+            ContextLookup::Ready(slot) => {
+                let scope = current_scope_for(Some(slot.id));
+                (Some(slot), scope)
+            }
+            ContextLookup::Contended => return true,
+        };
         if let Some(&flag) = scope.stamping_models.get(&TypeId::of::<M>()) {
             return flag;
         }

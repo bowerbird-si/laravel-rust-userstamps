@@ -87,10 +87,13 @@ impl<U> UserstampsMiddleware<U> {
 impl UserstampsMiddleware<()> {
     /// Creates middleware bound strictly to [`RequestGuard`] `G`.
     ///
-    /// Resolves `G` from the application container and authenticates the request through `G`
-    /// alone, never reading an ambient session cookie. Replaces any outer `UserstampsMiddleware`
-    /// scope (for example from an outer `web` route group) with a fresh scope containing only `G`'s
-    /// resolved principal.
+    /// On stateless routes where `Authenticate::via::<G>()` already ran, reuses the cached
+    /// principal attached by authentication without calling `G::user` a second time. On routes
+    /// with a session, resolves `G` directly without reading the ambient session cookie, replacing
+    /// any outer `UserstampsMiddleware` scope with a fresh scope containing only `G`'s principal.
+    ///
+    /// For protected routes using a stateful `RequestGuard` on a `web` (session) route, prefer
+    /// [`Self::authenticate_via`] so authentication and stamping share a single `G::user` call.
     #[must_use]
     pub const fn via<G: RequestGuard>() -> UserstampsMiddlewareVia<G>
     where
@@ -98,6 +101,20 @@ impl UserstampsMiddleware<()> {
         <G::User as Authenticatable>::Id: StampId,
     {
         UserstampsMiddlewareVia::new()
+    }
+
+    /// Authenticates the request with [`RequestGuard`] `G` once (rejecting guests with `401
+    /// Unauthorized`) and binds that exact authenticated principal into a fresh userstamps scope.
+    ///
+    /// Guarantees single evaluation for stateful guards and prevents ambient session cookies from
+    /// ever supplying a principal on mixed-guard routes.
+    #[must_use]
+    pub const fn authenticate_via<G: RequestGuard>() -> AuthenticateAndStampVia<G>
+    where
+        G::User: Authenticatable,
+        <G::User as Authenticatable>::Id: StampId,
+    {
+        AuthenticateAndStampVia::new()
     }
 }
 
@@ -182,23 +199,78 @@ where
     <G::User as Authenticatable>::Id: StampId,
 {
     async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
-        let guard = laravel::container::resolve::<G>().await?;
-        let user_id = match guard.user(&request).await? {
-            Some(user) => Some(user.auth_id()),
-            None if request.session().is_err() => {
-                // On stateless routes, also honour `TestRequest::acting_as::<G::User>()` where no
-                // credential header was supplied; because `request.session().is_err()`, this can
-                // never fall back to a session cookie.
-                match request.user::<G::User>().await {
-                    Ok(user) => user.map(|u| u.auth_id()),
-                    Err(err) if is_no_guard_error(&err) => None,
-                    Err(err) => return Err(err),
-                }
+        // On stateless routes (no session), reuse the principal already attached by
+        // `Authenticate::via::<G>()` or `TestRequest::acting_as::<G::User>()` before calling
+        // `G::user`, avoiding double evaluation on stateful guards.
+        if request.session().is_err() {
+            let cached = match request.user::<G::User>().await {
+                Ok(user) => user.map(|u| u.auth_id()),
+                Err(err) if is_no_guard_error(&err) => None,
+                Err(err) => return Err(err),
+            };
+            if cached.is_some() {
+                return Ok(Userstamps::run_in_fresh_http_scope(cached, next.run(request)).await);
             }
-            None => None,
-        };
+        }
+
+        let guard = laravel::container::resolve::<G>().await?;
+        let user_id = guard.user(&request).await?.map(|user| user.auth_id());
 
         Ok(Userstamps::run_in_fresh_http_scope(user_id, next.run(request)).await)
+    }
+}
+
+/// Combined authentication + userstamping middleware created by
+/// [`UserstampsMiddleware::authenticate_via`] that evaluates [`RequestGuard`] `G` once, rejects
+/// unauthenticated requests with `401 Unauthorized`, and binds that exact principal into a fresh
+/// userstamps scope without reading any session cookie.
+pub struct AuthenticateAndStampVia<G> {
+    _guard: PhantomData<fn() -> G>,
+}
+
+impl<G> Clone for AuthenticateAndStampVia<G> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<G> Copy for AuthenticateAndStampVia<G> {}
+
+impl<G> Default for AuthenticateAndStampVia<G> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<G> std::fmt::Debug for AuthenticateAndStampVia<G> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthenticateAndStampVia")
+            .field("guard", &std::any::type_name::<G>())
+            .finish()
+    }
+}
+
+impl<G> AuthenticateAndStampVia<G> {
+    /// Creates combined guard authentication and userstamping middleware for `G`.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self { _guard: PhantomData }
+    }
+}
+
+impl<G> Middleware for AuthenticateAndStampVia<G>
+where
+    G: RequestGuard,
+    G::User: Authenticatable,
+    <G::User as Authenticatable>::Id: StampId,
+{
+    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+        let guard = laravel::container::resolve::<G>().await?;
+        let Some(user) = guard.user(&request).await? else {
+            return Err(laravel::abort(401));
+        };
+        let user_id = user.auth_id();
+        Ok(Userstamps::run_in_fresh_http_scope(Some(user_id), next.run(request)).await)
     }
 }
 

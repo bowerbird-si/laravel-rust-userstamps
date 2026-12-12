@@ -1885,6 +1885,59 @@ async fn stale_soft_delete_and_restore_do_not_overwrite_stamps() {
                 let after_noop_restore = SoftDeletesFoo::find_or_fail(copy_a.id).await.unwrap();
                 assert_eq!(after_noop_restore.updated_by, Some(2));
 
+                // Force delete on a stale trashed copy AFTER another caller restored the row:
+                // DB has deleted_by = NULL, so force_delete MUST still stamp the current actor (3)
+                // into the DB (visible to the AFTER DELETE trigger) despite stale in-memory deleted_by!
+                let mut live = Userstamps::acting_as(1_i64, create!(SoftDeletesFoo { bar: "restored-race" }))
+                    .await
+                    .unwrap();
+                assert!(Userstamps::acting_as(2_i64, live.soft_delete()).await.unwrap());
+                let mut stale_trashed = live.clone();
+                assert_eq!(stale_trashed.deleted_by, Some(2));
+                assert!(Userstamps::acting_as(1_i64, live.restore()).await.unwrap());
+                assert!(
+                    Userstamps::acting_as(3_i64, stale_trashed.force_delete())
+                        .await
+                        .unwrap()
+                );
+                assert_eq!(stale_trashed.deleted_by, Some(3));
+                let audit = db::table("delete_audit")
+                    .select(["row_id", "deleted_by"])
+                    .filter(col("row_id").eq(stale_trashed.id))
+                    .first::<DeleteAuditRow>()
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(audit.deleted_by, Some(3));
+
+                // Force delete on a live copy AFTER another caller already soft-deleted it:
+                // DB already has deleted_by = 2, so conditional stamp affects 0 rows and in-memory
+                // copy_b.deleted_by is NOT falsely overwritten with 3.
+                let mut raced = Userstamps::acting_as(
+                    1_i64,
+                    create!(SoftDeletesFoo {
+                        bar: "already-stamped"
+                    }),
+                )
+                .await
+                .unwrap();
+                let mut stale_live = raced.clone();
+                assert!(Userstamps::acting_as(2_i64, raced.soft_delete()).await.unwrap());
+                assert!(
+                    Userstamps::acting_as(3_i64, stale_live.force_delete())
+                        .await
+                        .unwrap()
+                );
+                assert_eq!(stale_live.deleted_by, None);
+                let audit2 = db::table("delete_audit")
+                    .select(["row_id", "deleted_by"])
+                    .filter(col("row_id").eq(raced.id))
+                    .first::<DeleteAuditRow>()
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(audit2.deleted_by, Some(2));
+
                 // Force delete succeeds once; second force delete on stale copy returns Ok(false)
                 // without mutating memory.
                 assert!(Userstamps::acting_as(2_i64, copy_a.force_delete()).await.unwrap());
@@ -1892,6 +1945,88 @@ async fn stale_soft_delete_and_restore_do_not_overwrite_stamps() {
                 assert_eq!(copy_b.deleted_by, None);
             })
             .await;
+        })
+        .await;
+}
+
+struct StatefulSingleUseGuard {
+    calls: Arc<AtomicI64>,
+}
+
+impl RequestGuard for StatefulSingleUseGuard {
+    type User = ApiClient;
+
+    async fn user(&self, request: &Request) -> laravel::Result<Option<ApiClient>> {
+        let n = self.calls.fetch_add(1, Ordering::SeqCst);
+        if n > 0 {
+            return Ok(None);
+        }
+        Ok(request
+            .bearer_token()
+            .and_then(|t| t.strip_prefix("once-"))
+            .and_then(|s| s.parse::<i64>().ok())
+            .map(|id| ApiClient { id }))
+    }
+}
+
+#[tokio::test]
+async fn stateful_request_guard_evaluated_once_with_authenticate_via() {
+    let calls_web = Arc::new(AtomicI64::new(0));
+    let calls_web_ref = Arc::clone(&calls_web);
+
+    let builder = Application::configure()
+        .with_config(|config, _| {
+            config.app.key = Some("base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".to_owned());
+        })
+        .with_services(move |app| {
+            app.instance(TestUsers);
+            app.instance(StatefulSingleUseGuard {
+                calls: Arc::clone(&calls_web_ref),
+            });
+        })
+        .with_auth(|auth, _| {
+            auth.session::<TestUsers>();
+        })
+        .with_routing(|routes, _| {
+            routes.web(|web| {
+                web.middleware(UserstampsMiddleware::<User>::new()).group(|web| {
+                    web.middleware(UserstampsMiddleware::authenticate_via::<StatefulSingleUseGuard>())
+                        .group(|protected| {
+                            protected.post("/web/once", || async {
+                                let post = create!(SoftDeletesFoo { bar: "once" }).await?;
+                                Ok::<_, laravel::Error>(Json(json!({
+                                    "created_by": post.created_by,
+                                })))
+                            });
+                        });
+                });
+            });
+        });
+
+    Backend::Sqlite
+        .run(builder, |app| async move {
+            app.scope(async || reset_schema_and_users().await).await;
+            let session_user = app.scope(async || User::find_or_fail(1_i64).await.unwrap()).await;
+
+            // Single-use guard succeeds on its 1st call, stamps 3 (never session user 1),
+            // and is evaluated exactly once.
+            let res = app
+                .post("/web/once")
+                .acting_as(&session_user)
+                .header("authorization", "Bearer once-3")
+                .await;
+            res.assert_ok();
+            let body: Value = res.json();
+            assert_eq!(body["created_by"], json!(3));
+            assert_eq!(calls_web.load(Ordering::SeqCst), 1);
+
+            // Second request fails guard with 401 (never falls back to session user 1).
+            let res2 = app
+                .post("/web/once")
+                .acting_as(&session_user)
+                .header("authorization", "Bearer once-3")
+                .await;
+            res2.assert_status(401);
         })
         .await;
 }
