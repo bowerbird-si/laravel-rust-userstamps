@@ -3,8 +3,8 @@ name = "laravel-rust-userstamps"
 description = "Rust port of wildside/userstamps: automatically maintain created_by, updated_by and deleted_by columns on Laravel for Rust models. Community package, not affiliated with Laravel."
 documentation = "https://docs.rs/laravel-rust-userstamps"
 readme = "README.md"
-keywords = ["laravel", "userstamps", "wildside"]
-categories = ["web-programming"]
+keywords = ["laravel", "userstamps", "wildside", "eloquent", "audit"]
+categories = ["database", "web-programming"]
 include = ["src/**", "examples/**", "README.md", "LICENSE", "NOTICE", "Cargo.toml"]
 version.workspace = true
 edition.workspace = true
@@ -14,7 +14,32 @@ repository.workspace = true
 homepage.workspace = true
 authors.workspace = true
 
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+# Laravel for Rust 0.3 does not compile its database layer without a driver
+# (laravel/rust-framework#419), so this crate enables PostgreSQL by default.
+# With MySQL or SQLite, depend on it with `default-features = false` and your
+# driver feature.
+default = ["postgres"]
+postgres = ["laravel-rust/database-postgres"]
+mysql = ["laravel-rust/database-mysql"]
+sqlite = ["laravel-rust/database-sqlite"]
+
 [dependencies]
+laravel-rust = { workspace = true, features = ["database"] }
+laravel-rust-userstamps-core.workspace = true
+tokio = { version = "1", default-features = false }
+
+[dev-dependencies]
+laravel-rust = { workspace = true, features = ["database-sqlite"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+url = "2"
+uuid = { version = "1", features = ["v7"] }
 
 [lints]
 workspace = true

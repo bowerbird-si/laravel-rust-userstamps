@@ -31,7 +31,7 @@ count = 55
 source = "self"
 
 [parity]
-level = "partial"
+level = "full"
 verified = 2026-12-12
 
 # ---------------------------------------------------------------------------
@@ -45,6 +45,7 @@ status = "covered"
 core = true
 tests = [
   "crates/laravel-rust-userstamps-core/tests/conformance.rs::lifecycle_fixtures_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_lifecycle_fixtures_match_php",
   "conformance/fixtures/lifecycle.json#lifecycle:create-authenticated",
 ]
 
@@ -55,6 +56,7 @@ status = "covered"
 core = true
 tests = [
   "crates/laravel-rust-userstamps-core/tests/conformance.rs::lifecycle_fixtures_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_lifecycle_fixtures_match_php",
   "conformance/fixtures/lifecycle.json#lifecycle:create-guest",
 ]
 
@@ -65,6 +67,7 @@ status = "covered"
 core = true
 tests = [
   "crates/laravel-rust-userstamps-core/tests/conformance.rs::lifecycle_fixtures_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_lifecycle_fixtures_match_php",
   "conformance/fixtures/lifecycle.json#lifecycle:create-preserves-explicit-both",
   "conformance/fixtures/lifecycle.json#lifecycle:create-preserves-explicit-created-only",
   "conformance/fixtures/lifecycle.json#lifecycle:create-preserves-explicit-updated-only",
@@ -77,6 +80,7 @@ status = "covered"
 core = true
 tests = [
   "crates/laravel-rust-userstamps-core/tests/conformance.rs::lifecycle_fixtures_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_lifecycle_fixtures_match_php",
   "conformance/fixtures/lifecycle.json#lifecycle:update-authenticated",
   "conformance/fixtures/lifecycle.json#lifecycle:update-noop-unchanged-attributes",
 ]
@@ -88,6 +92,7 @@ status = "covered"
 core = true
 tests = [
   "crates/laravel-rust-userstamps-core/tests/conformance.rs::lifecycle_fixtures_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_lifecycle_fixtures_match_php",
   "conformance/fixtures/lifecycle.json#lifecycle:update-guest-preserves-updated-by",
 ]
 
@@ -98,6 +103,7 @@ status = "covered"
 core = true
 tests = [
   "crates/laravel-rust-userstamps-core/tests/conformance.rs::lifecycle_fixtures_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_lifecycle_fixtures_match_php",
   "conformance/fixtures/lifecycle.json#lifecycle:soft-delete-authenticated",
 ]
 
@@ -108,6 +114,7 @@ status = "covered"
 core = true
 tests = [
   "crates/laravel-rust-userstamps-core/tests/conformance.rs::lifecycle_fixtures_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_lifecycle_fixtures_match_php",
   "conformance/fixtures/lifecycle.json#lifecycle:soft-delete-guest",
 ]
 
@@ -118,6 +125,7 @@ status = "covered"
 core = true
 tests = [
   "crates/laravel-rust-userstamps-core/tests/conformance.rs::lifecycle_fixtures_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_lifecycle_fixtures_match_php",
   "conformance/fixtures/lifecycle.json#lifecycle:soft-delete-preserves-updated-by",
 ]
 
@@ -128,6 +136,7 @@ status = "covered"
 core = false
 tests = [
   "crates/laravel-rust-userstamps-core/tests/conformance.rs::lifecycle_fixtures_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_lifecycle_fixtures_match_php",
   "conformance/fixtures/lifecycle.json#lifecycle:soft-delete-preserves-explicit-deleted-by",
 ]
 
@@ -138,6 +147,7 @@ status = "covered"
 core = true
 tests = [
   "crates/laravel-rust-userstamps-core/tests/conformance.rs::lifecycle_fixtures_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_lifecycle_fixtures_match_php",
   "conformance/fixtures/lifecycle.json#lifecycle:restore-same-user",
   "conformance/fixtures/lifecycle.json#lifecycle:restore-different-user",
   "conformance/fixtures/lifecycle.json#lifecycle:restore-guest",
@@ -151,6 +161,7 @@ status = "covered"
 core = false
 tests = [
   "crates/laravel-rust-userstamps-core/tests/conformance.rs::lifecycle_fixtures_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_lifecycle_fixtures_match_php",
   "conformance/fixtures/lifecycle.json#lifecycle:force-delete-authenticated",
   "conformance/fixtures/lifecycle.json#lifecycle:force-delete-after-soft-delete",
 ]
@@ -166,6 +177,7 @@ status = "covered"
 core = true
 tests = [
   "crates/laravel-rust-userstamps-core/tests/conformance.rs::columns_and_resolver_fixtures_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_columns_and_resolver_fixtures_match_php",
   "conformance/fixtures/columns-and-resolver.json#columns:default-names",
 ]
 
@@ -176,6 +188,7 @@ status = "covered"
 core = true
 tests = [
   "crates/laravel-rust-userstamps-core/tests/conformance.rs::columns_and_resolver_fixtures_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_columns_and_resolver_fixtures_match_php",
   "conformance/fixtures/columns-and-resolver.json#columns:custom-names-full-lifecycle",
 ]
 
@@ -186,6 +199,7 @@ status = "covered"
 core = true
 tests = [
   "crates/laravel-rust-userstamps-core/tests/conformance.rs::columns_and_resolver_fixtures_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_columns_and_resolver_fixtures_match_php",
   "conformance/fixtures/columns-and-resolver.json#columns:all-null-disables-stamping",
   "conformance/fixtures/columns-and-resolver.json#columns:null-created-only",
   "conformance/fixtures/columns-and-resolver.json#columns:null-updated-only",
@@ -203,6 +217,8 @@ status = "covered"
 core = true
 tests = [
   "crates/laravel-rust-userstamps-core/tests/conformance.rs::lifecycle_fixtures_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_lifecycle_fixtures_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::scoped_without_userstamping_and_per_instance_isolation",
   "conformance/fixtures/lifecycle.json#lifecycle:stop-userstamping-update-and-delete",
   "conformance/fixtures/lifecycle.json#lifecycle:stop-then-start-userstamping",
   "conformance/fixtures/lifecycle.json#lifecycle:stop-before-create",
@@ -215,6 +231,7 @@ status = "covered"
 core = false
 tests = [
   "crates/laravel-rust-userstamps-core/tests/conformance.rs::lifecycle_fixtures_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_lifecycle_fixtures_match_php",
   "conformance/fixtures/lifecycle.json#lifecycle:hard-delete-standard-model",
 ]
 
@@ -229,6 +246,7 @@ status = "covered"
 core = true
 tests = [
   "crates/laravel-rust-userstamps-core/tests/conformance.rs::columns_and_resolver_fixtures_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::http_middleware_and_live_auth_stamping",
   "conformance/fixtures/columns-and-resolver.json#resolver:default-auth-id",
 ]
 
@@ -239,32 +257,50 @@ status = "covered"
 core = true
 tests = [
   "crates/laravel-rust-userstamps-core/tests/conformance.rs::columns_and_resolver_fixtures_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_columns_and_resolver_fixtures_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::service_provider_custom_resolver_and_app_isolation",
   "conformance/fixtures/columns-and-resolver.json#resolver:custom-int-overrides-auth",
   "conformance/fixtures/columns-and-resolver.json#resolver:custom-string-uuid",
   "conformance/fixtures/columns-and-resolver.json#resolver:custom-returns-null-overrides-auth",
 ]
 
 # ---------------------------------------------------------------------------
-# Relationships (adapter)
+# Relationships
 # ---------------------------------------------------------------------------
 
 [[ability]]
 id = "relations.creator"
 upstream = "Userstamps::creator(): BelongsTo"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_relations_fixtures_match_php",
+  "conformance/fixtures/relations.json#relations:creator-editor-same-user",
+  "conformance/fixtures/relations.json#relations:custom-columns",
+]
 
 [[ability]]
 id = "relations.editor"
 upstream = "Userstamps::editor(): BelongsTo"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_relations_fixtures_match_php",
+  "conformance/fixtures/relations.json#relations:creator-editor-different-users",
+  "conformance/fixtures/relations.json#relations:custom-columns",
+]
 
 [[ability]]
 id = "relations.destroyer"
 upstream = "Userstamps::destroyer(): BelongsTo"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_relations_fixtures_match_php",
+  "conformance/fixtures/relations.json#relations:destroyer-after-soft-delete",
+  "conformance/fixtures/relations.json#relations:destroyer-cleared-on-restore",
+  "conformance/fixtures/relations.json#relations:null-when-unauthenticated",
+]
 
 [[ability]]
 id = "relations.user_class"
@@ -274,69 +310,126 @@ core = false
 reason = "Laravel for Rust relationships are statically typed on the user model struct (`BelongsTo<Option<User>>` or generic `U: Model`) rather than resolved from a PHP class-name string in config."
 
 # ---------------------------------------------------------------------------
-# Bulk query helpers (adapter)
+# Bulk query helpers
 # ---------------------------------------------------------------------------
 
 [[ability]]
 id = "query.update_with_userstamps"
 upstream = "Builder::updateWithUserstamps($values)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::query_scope_plans_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_query_scope_fixtures_match_php",
+  "conformance/fixtures/query-scope.json#query:update-with-userstamps-authenticated",
+  "conformance/fixtures/query-scope.json#query:update-with-userstamps-unauthenticated",
+  "conformance/fixtures/query-scope.json#query:update-with-userstamps-custom-columns",
+  "conformance/fixtures/query-scope.json#query:update-with-userstamps-multiple-rows",
+]
 
 [[ability]]
 id = "query.delete_with_userstamps"
 upstream = "Builder::deleteWithUserstamps()"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::query_scope_plans_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_query_scope_fixtures_match_php",
+  "conformance/fixtures/query-scope.json#query:delete-with-userstamps-soft-deletes",
+  "conformance/fixtures/query-scope.json#query:delete-with-userstamps-preserves-updated-by",
+  "conformance/fixtures/query-scope.json#query:delete-with-userstamps-unauthenticated",
+  "conformance/fixtures/query-scope.json#query:delete-with-userstamps-custom-columns",
+  "conformance/fixtures/query-scope.json#query:delete-with-userstamps-with-resolver",
+]
 
 # ---------------------------------------------------------------------------
-# Schema Blueprint migration helpers (adapter)
+# Schema Blueprint migration helpers
 # ---------------------------------------------------------------------------
 
 [[ability]]
 id = "migration.userstamps"
 upstream = "Blueprint::userstamps()"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::migration_specs_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_migration_fixtures_match_php",
+  "conformance/fixtures/migrations.json#migration:userstamps",
+]
 
 [[ability]]
 id = "migration.userstamp_soft_deletes"
 upstream = "Blueprint::userstampSoftDeletes()"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::migration_specs_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_migration_fixtures_match_php",
+  "conformance/fixtures/migrations.json#migration:userstamp-soft-deletes",
+]
 
 [[ability]]
 id = "migration.drop_userstamps"
 upstream = "Blueprint::dropUserstamps()"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::migration_specs_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_migration_fixtures_match_php",
+  "conformance/fixtures/migrations.json#migration:drop-userstamps",
+]
 
 [[ability]]
 id = "migration.drop_userstamp_soft_deletes"
 upstream = "Blueprint::dropUserstampSoftDeletes()"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::migration_specs_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_migration_fixtures_match_php",
+  "conformance/fixtures/migrations.json#migration:drop-userstamp-soft-deletes",
+]
 
 [[ability]]
 id = "migration.userstamps_uuid"
 upstream = "Blueprint::userstampsUuid()"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::migration_specs_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_migration_fixtures_match_php",
+  "conformance/fixtures/migrations.json#migration:userstamps-uuid",
+]
 
 [[ability]]
 id = "migration.userstamps_uuid_soft_deletes"
 upstream = "Blueprint::userstampsUuidSoftDeletes()"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::migration_specs_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_migration_fixtures_match_php",
+  "conformance/fixtures/migrations.json#migration:userstamps-uuid-soft-deletes",
+]
 
 [[ability]]
 id = "migration.drop_userstamps_uuid"
 upstream = "Blueprint::dropUserstampsUuid()"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::migration_specs_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_migration_fixtures_match_php",
+  "conformance/fixtures/migrations.json#migration:drop-userstamps-uuid",
+]
 
 [[ability]]
 id = "migration.drop_userstamps_uuid_soft_deletes"
 upstream = "Blueprint::dropUserstampsUuidSoftDeletes()"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::migration_specs_match_php",
+  "crates/laravel-rust-userstamps/tests/conformance_db.rs::db_migration_fixtures_match_php",
+  "conformance/fixtures/migrations.json#migration:drop-userstamps-uuid-soft-deletes",
+]

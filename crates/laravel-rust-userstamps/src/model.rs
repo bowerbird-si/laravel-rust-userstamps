@@ -1,0 +1,866 @@
+//! Model trait, lifecycle hook helpers, soft-delete/restore operations, relationship lookups,
+//! and bulk query extensions for Laravel for Rust 0.3 models.
+
+use std::fmt;
+
+use laravel::db::{self, Builder, Nullable, Value, Values, col};
+use laravel::model::{Changes, Column, Draft, Model};
+use laravel::time::Timestamp;
+use laravel_rust_userstamps_core::{
+    ColumnConfig, UserstampsError, plan_bulk_delete, plan_bulk_update, plan_creating, plan_deleting,
+    plan_restoring, plan_updating,
+};
+
+use crate::scope::Userstamps;
+
+/// Marker trait for user identifier types that can be stored in `created_by`, `updated_by`, and
+/// `deleted_by` columns.
+///
+/// Automatically implemented for every type that converts into a nullable SQL [`Value`]
+/// (`i16`, `i32`, `i64`, `u16`, `u32`, `u64`, `String`, `Uuid`, `Ulid`, and compatible newtypes).
+pub trait StampId: Clone + Eq + fmt::Debug + Into<Value<'static>> + Nullable + Send + Sync + 'static {}
+
+impl<T> StampId for T where
+    T: Clone + Eq + fmt::Debug + Into<Value<'static>> + Nullable + Send + Sync + 'static
+{
+}
+
+/// Declares how a Laravel for Rust `#[model(hooks)]` struct stores its userstamp columns.
+///
+/// Mirrors PHP's `Mattiverse\Userstamps\Traits\Userstamps` trait. Implement this trait manually or
+/// with [`crate::impl_userstamps!`], and delegate your model's [`laravel::model::Hooks`] methods
+/// to [`creating`], [`updating`], and [`deleting`] (or use [`crate::userstamps_hooks!`]).
+pub trait HasUserstamps: Model {
+    /// The type of user ID stored in the stamp columns (for example `i64`, `u64`, `Uuid`, or
+    /// `String`).
+    type UserId: StampId;
+
+    /// Whether this model uses soft deletes (`Userstamps::usingSoftDeletes()` in PHP).
+    ///
+    /// When `true`, also implement [`Self::deleted_at_column`], [`Self::deleted_at_value`], and
+    /// [`Self::set_deleted_at_value`] (and [`Self::deleted_by_column`] unless disabled).
+    const USES_SOFT_DELETES: bool = false;
+
+    /// The `created_by` column, or `None` to disable stamping `created_by` (`CREATED_BY` in PHP).
+    #[must_use]
+    fn created_by_column() -> Option<Column<Self, Option<Self::UserId>>>;
+
+    /// The `updated_by` column, or `None` to disable stamping `updated_by` (`UPDATED_BY` in PHP).
+    #[must_use]
+    fn updated_by_column() -> Option<Column<Self, Option<Self::UserId>>>;
+
+    /// The `deleted_by` column, or `None` to disable stamping `deleted_by` (`DELETED_BY` in PHP).
+    #[must_use]
+    fn deleted_by_column() -> Option<Column<Self, Option<Self::UserId>>> {
+        None
+    }
+
+    /// The nullable `deleted_at` timestamp column for soft-deleting models.
+    #[must_use]
+    fn deleted_at_column() -> Option<Column<Self, Option<Timestamp>>> {
+        None
+    }
+
+    /// Returns the model's current `created_by` value.
+    #[must_use]
+    fn created_by_value(&self) -> Option<&Self::UserId> {
+        None
+    }
+
+    /// Sets the model's `created_by` field in memory.
+    fn set_created_by_value(&mut self, _value: Option<Self::UserId>) {}
+
+    /// Returns the model's current `updated_by` value.
+    #[must_use]
+    fn updated_by_value(&self) -> Option<&Self::UserId> {
+        None
+    }
+
+    /// Sets the model's `updated_by` field in memory.
+    fn set_updated_by_value(&mut self, _value: Option<Self::UserId>) {}
+
+    /// Returns the model's current `deleted_by` value.
+    #[must_use]
+    fn deleted_by_value(&self) -> Option<&Self::UserId> {
+        None
+    }
+
+    /// Sets the model's `deleted_by` field in memory.
+    fn set_deleted_by_value(&mut self, _value: Option<Self::UserId>) {}
+
+    /// Returns the model's current `deleted_at` timestamp.
+    #[must_use]
+    fn deleted_at_value(&self) -> Option<Timestamp> {
+        None
+    }
+
+    /// Sets the model's `deleted_at` field in memory.
+    fn set_deleted_at_value(&mut self, _value: Option<Timestamp>) {}
+
+    /// Builds and validates the [`ColumnConfig`] for this model.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UserstampsError::InvalidColumnName`] if any enabled column name fails
+    /// [`laravel_rust_userstamps_core::validate_column_name`].
+    fn column_config() -> Result<ColumnConfig, UserstampsError> {
+        ColumnConfig::builder()
+            .created_by_opt(Self::created_by_column().map(|c| c.name()))
+            .updated_by_opt(Self::updated_by_column().map(|c| c.name()))
+            .deleted_by_opt(Self::deleted_by_column().map(|c| c.name()))
+            .build()
+    }
+}
+
+fn core_err(err: UserstampsError) -> laravel::Error {
+    laravel::Error::from(err)
+}
+
+fn table_for<M: Model>() -> laravel::Result<Builder> {
+    match M::META.connection {
+        Some(name) => Ok(db::connection(name)?.table(M::META.table)),
+        None => Ok(db::table(M::META.table)),
+    }
+}
+
+fn model_key_value<M: Model>(model: &M) -> laravel::Result<Value<'static>> {
+    let key_name = M::META.key.name();
+    let field = M::META
+        .columns
+        .iter()
+        .find(|f| f.name == key_name)
+        .ok_or_else(|| {
+            laravel::Error::from(std::io::Error::other(format!(
+                "model `{}` metadata is missing key column `{key_name}`",
+                M::META.name
+            )))
+        })?;
+    Ok((field.value)(model).into_owned())
+}
+
+fn key_repr_from_value(value: &Value<'static>) -> String {
+    match value {
+        Value::SmallInteger(Some(v)) => v.to_string(),
+        Value::Integer(Some(v)) => v.to_string(),
+        Value::BigInteger(Some(v)) => v.to_string(),
+        Value::UnsignedInteger(Some(v)) => v.to_string(),
+        Value::Text(Some(v)) => v.to_string(),
+        Value::Uuid(Some(v)) => v.to_string(),
+        Value::Ulid(Some(v)) => v.to_string(),
+        other => format!("{other:?}"),
+    }
+}
+
+fn instance_key_repr<M: Model>(model: &M) -> String {
+    match model_key_value(model) {
+        Ok(value) => key_repr_from_value(&value),
+        Err(_) => String::new(),
+    }
+}
+
+fn now_microsecond_timestamp() -> Timestamp {
+    let now = laravel::now().timestamp();
+    let micros_nanos = (now.subsec_nanosecond() / 1_000) * 1_000;
+    Timestamp::new(now.as_second(), micros_nanos).unwrap_or(now)
+}
+
+/// Hook helper to call inside [`laravel::model::Hooks::creating`]
+/// (`Mattiverse\Userstamps\Listeners\Creating::handle` in PHP).
+///
+/// Populates `created_by` and `updated_by` on `draft` from the active userstamps actor unless
+/// userstamping is disabled, `created_by` is disabled, or the column was already explicitly set to
+/// a non-`None` value.
+///
+/// # Errors
+///
+/// Returns an error if the model's column names fail validation or an async custom resolver fails.
+pub async fn creating<M: HasUserstamps>(draft: &mut Draft<M>) -> laravel::Result<()> {
+    let active = Userstamps::is_userstamping_for::<M>();
+    if !active {
+        return Ok(());
+    }
+    let columns = M::column_config().map_err(core_err)?;
+    if columns.created_by().is_none() {
+        return Ok(());
+    }
+
+    let current_created = M::created_by_column()
+        .and_then(|col| draft.get(col))
+        .and_then(|opt| opt.as_ref())
+        .cloned();
+    let current_updated = M::updated_by_column()
+        .and_then(|col| draft.get(col))
+        .and_then(|opt| opt.as_ref())
+        .cloned();
+
+    let resolved = Userstamps::get_user_id::<M::UserId>().await?;
+    let plan = plan_creating(
+        &columns,
+        true,
+        current_created.as_ref(),
+        current_updated.as_ref(),
+        resolved.as_ref(),
+    );
+
+    if let (Some(col), Some((_, id))) = (M::created_by_column(), plan.set_created_by) {
+        draft.set(col, Some(id));
+    }
+    if let (Some(col), Some((_, id))) = (M::updated_by_column(), plan.set_updated_by) {
+        draft.set(col, Some(id));
+    }
+
+    Ok(())
+}
+
+/// Hook helper to call inside [`laravel::model::Hooks::updating`]
+/// (`Mattiverse\Userstamps\Listeners\Updating::handle` in PHP).
+///
+/// Updates `updated_by` on `model` from the active userstamps actor without changing `created_by`.
+/// Leaves `updated_by` unchanged when userstamping is disabled, `updated_by` is disabled, or no
+/// user ID is resolved.
+///
+/// # Errors
+///
+/// Returns an error if the model's column names fail validation or an async custom resolver fails.
+pub async fn updating<M: HasUserstamps>(model: &mut M, _changes: &Changes<M>) -> laravel::Result<()> {
+    if !model.is_userstamping() {
+        return Ok(());
+    }
+    let columns = M::column_config().map_err(core_err)?;
+    if columns.updated_by().is_none() {
+        return Ok(());
+    }
+
+    let resolved = Userstamps::get_user_id::<M::UserId>().await?;
+    let plan = plan_updating(&columns, true, resolved.as_ref());
+    if let Some((_, id)) = plan.set_updated_by {
+        model.set_updated_by_value(Some(id));
+    }
+
+    Ok(())
+}
+
+/// Hook helper to call inside [`laravel::model::Hooks::deleting`]
+/// (`Mattiverse\Userstamps\Listeners\Deleting::handle` in PHP).
+///
+/// Because Laravel for Rust 0.3's built-in `model.delete()` issues a hard SQL `DELETE`, this hook
+/// validates column configuration and returns `Ok(())`. For soft deletes that stamp `deleted_by`
+/// without modifying `updated_by`, call [`UserstampsModelExt::soft_delete`]; for permanent deletes
+/// of soft-deleting models, call [`UserstampsModelExt::force_delete`].
+///
+/// # Errors
+///
+/// Returns an error if the model's column names fail validation.
+pub async fn deleting<M: HasUserstamps>(_model: &M) -> laravel::Result<()> {
+    let _ = M::column_config().map_err(core_err)?;
+    Ok(())
+}
+
+/// Model-level userstamps controls, soft-delete/restore/force-delete operations, and relationship
+/// lookup helpers.
+///
+/// Automatically implemented for every model implementing [`HasUserstamps`].
+pub trait UserstampsModelExt: HasUserstamps {
+    /// Returns whether this model uses soft deletes (`Userstamps::usingSoftDeletes()` in PHP).
+    #[must_use]
+    fn using_soft_deletes() -> bool {
+        Self::USES_SOFT_DELETES
+    }
+
+    /// Returns the `created_by` column name, or `None` when disabled
+    /// (`Userstamps::getCreatedByColumn()` in PHP).
+    #[must_use]
+    fn created_by_column_name() -> Option<&'static str> {
+        Self::created_by_column().map(|c| c.name())
+    }
+
+    /// Returns the `updated_by` column name, or `None` when disabled
+    /// (`Userstamps::getUpdatedByColumn()` in PHP).
+    #[must_use]
+    fn updated_by_column_name() -> Option<&'static str> {
+        Self::updated_by_column().map(|c| c.name())
+    }
+
+    /// Returns the `deleted_by` column name, or `None` when disabled
+    /// (`Userstamps::getDeletedByColumn()` in PHP).
+    #[must_use]
+    fn deleted_by_column_name() -> Option<&'static str> {
+        Self::deleted_by_column().map(|c| c.name())
+    }
+
+    /// Returns whether automatic userstamping is currently enabled for this model instance
+    /// (`Userstamps::isUserstamping()` in PHP).
+    #[must_use]
+    fn is_userstamping(&self) -> bool {
+        Userstamps::is_instance_userstamping::<Self>(&instance_key_repr(self))
+    }
+
+    /// Temporarily disables automatic userstamping for this model instance within the current
+    /// [`laravel::context::Context`] (`Userstamps::stopUserstamping()` in PHP).
+    ///
+    /// For disabling userstamping across an async block (including `create()` calls before a key
+    /// exists), prefer [`Userstamps::without_userstamping`] or
+    /// [`Userstamps::without_userstamping_for`].
+    fn stop_userstamping(&self) {
+        Userstamps::stop_instance::<Self>(&instance_key_repr(self));
+    }
+
+    /// Re-enables automatic userstamping for this model instance within the current
+    /// [`laravel::context::Context`] (`Userstamps::startUserstamping()` in PHP).
+    fn start_userstamping(&self) {
+        Userstamps::start_instance::<Self>(&instance_key_repr(self));
+    }
+
+    /// Returns `true` when `deleted_at` is set on this model.
+    #[must_use]
+    fn is_trashed(&self) -> bool {
+        self.deleted_at_value().is_some()
+    }
+
+    /// Soft-deletes this model row, stamping `deleted_by` without modifying `updated_by`
+    /// (`Model::delete()` with `SoftDeletes` + `Deleting::handle` in PHP).
+    ///
+    /// Preserves any pre-populated non-`None` `deleted_by` already set on `self` before calling
+    /// `soft_delete()`, matching PHP.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if soft deletes are not enabled on this model (`USES_SOFT_DELETES == false`
+    /// or `deleted_at_column() == None`), if column names are invalid, if the resolver fails, or if
+    /// the database update fails.
+    fn soft_delete(&mut self) -> impl Future<Output = laravel::Result<()>> + Send;
+
+    /// Restores a soft-deleted model row, clearing `deleted_at` and `deleted_by` (when
+    /// userstamping is active) and updating `updated_by` on save (`Model::restore()` with
+    /// `Restoring::handle` + `Updating::handle` in PHP).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if soft deletes are not enabled on this model, if column names are
+    /// invalid, if the resolver fails, or if the database update fails.
+    fn restore(&mut self) -> impl Future<Output = laravel::Result<()>> + Send;
+
+    /// Permanently deletes this model row from the database (`Model::forceDelete()` in PHP).
+    ///
+    /// When soft deletes are enabled, mirrors PHP's `Deleting::handle` on the in-memory
+    /// `deleted_by` field (setting it if `None` and userstamping is enabled) before issuing the
+    /// SQL `DELETE`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if column names are invalid, if the resolver fails, or if the database
+    /// delete fails.
+    fn force_delete(&mut self) -> impl Future<Output = laravel::Result<()>> + Send;
+
+    /// Loads the user who created this model (`$model->creator` in PHP), or `None` if
+    /// `created_by` is `None` or no matching row exists.
+    ///
+    /// Models can also declare `#[belongs_to(foreign_key = "created_by")] pub creator:
+    /// BelongsTo<Option<User>>` for eager loading via `.with(Model::creator)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the database query fails.
+    fn find_creator<U: Model>(&self) -> impl Future<Output = laravel::Result<Option<U>>> + Send;
+
+    /// Loads the user who last updated this model (`$model->editor` in PHP), or `None` if
+    /// `updated_by` is `None` or no matching row exists.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the database query fails.
+    fn find_editor<U: Model>(&self) -> impl Future<Output = laravel::Result<Option<U>>> + Send;
+
+    /// Loads the user who soft-deleted this model (`$model->destroyer` in PHP), or `None` if
+    /// `deleted_by` is `None` or no matching row exists.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the database query fails.
+    fn find_destroyer<U: Model>(&self) -> impl Future<Output = laravel::Result<Option<U>>> + Send;
+
+    /// Builds a query for the creating user (`$model->creator()` in PHP).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the user model's configured database connection cannot be resolved.
+    fn creator_query<U: Model>(&self) -> laravel::Result<Builder>;
+
+    /// Builds a query for the last updating user (`$model->editor()` in PHP).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the user model's configured database connection cannot be resolved.
+    fn editor_query<U: Model>(&self) -> laravel::Result<Builder>;
+
+    /// Builds a query for the soft-deleting user (`$model->destroyer()` in PHP).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the user model's configured database connection cannot be resolved.
+    fn destroyer_query<U: Model>(&self) -> laravel::Result<Builder>;
+}
+
+fn user_lookup_query<U: Model, Id: StampId>(id: Option<&Id>) -> laravel::Result<Builder> {
+    let cols: Vec<&'static str> = U::META.columns.iter().map(|f| f.name).collect();
+    let query = table_for::<U>()?.select(cols);
+    let key_col = col(U::META.key.name());
+    Ok(match id {
+        Some(id) => query.filter(key_col.eq(id.clone())),
+        None => query.filter(db::raw!("1 = 0")),
+    })
+}
+
+async fn find_user_by_id<U: Model, Id: StampId>(id: Option<&Id>) -> laravel::Result<Option<U>> {
+    let Some(id) = id else {
+        return Ok(None);
+    };
+    user_lookup_query::<U, Id>(Some(id))?.first::<U>().await
+}
+
+impl<M: HasUserstamps> UserstampsModelExt for M {
+    async fn soft_delete(&mut self) -> laravel::Result<()> {
+        if !Self::USES_SOFT_DELETES {
+            return Err(core_err(UserstampsError::SoftDeletesDisabled));
+        }
+        let deleted_at_col =
+            Self::deleted_at_column().ok_or_else(|| core_err(UserstampsError::SoftDeletesDisabled))?;
+
+        let columns = Self::column_config().map_err(core_err)?;
+        let active = self.is_userstamping();
+        let resolved = if active && columns.deleted_by().is_some() {
+            Userstamps::get_user_id::<Self::UserId>().await?
+        } else {
+            None
+        };
+
+        let plan = plan_deleting(&columns, active, true, self.deleted_by_value(), resolved.as_ref());
+
+        let now = now_microsecond_timestamp();
+        let mut values = Values::new().set(deleted_at_col.name(), Some(now));
+
+        // Match PHP Deleting::handle: persist pre-set deleted_by or newly resolved deleted_by,
+        // without firing Updating listeners so updated_by is untouched.
+        if let Some((col_name, id)) = plan.set_deleted_by {
+            values = values.set(col_name, Some(id.clone()));
+            self.set_deleted_by_value(Some(id));
+        } else if active
+            && let (Some(col_name), Some(existing)) = (columns.deleted_by(), self.deleted_by_value())
+        {
+            values = values.set(col_name, Some(existing.clone()));
+        }
+
+        if let Some(updated_at) = Self::META.updated_at {
+            values = values.set(updated_at.name, now);
+            (updated_at.set)(self, now);
+        }
+
+        let key_value = model_key_value(self)?;
+        table_for::<Self>()?
+            .filter(col(Self::META.key.name()).eq(key_value))
+            .update(values)
+            .await?;
+
+        self.set_deleted_at_value(Some(now));
+        Ok(())
+    }
+
+    async fn restore(&mut self) -> laravel::Result<()> {
+        if !Self::USES_SOFT_DELETES {
+            return Err(core_err(UserstampsError::SoftDeletesDisabled));
+        }
+        let deleted_at_col =
+            Self::deleted_at_column().ok_or_else(|| core_err(UserstampsError::SoftDeletesDisabled))?;
+
+        let columns = Self::column_config().map_err(core_err)?;
+        let active = self.is_userstamping();
+        let resolved = if active && columns.updated_by().is_some() {
+            Userstamps::get_user_id::<Self::UserId>().await?
+        } else {
+            None
+        };
+
+        let plan = plan_restoring(&columns, active, true, resolved.as_ref());
+        let mut values = Values::new().set(deleted_at_col.name(), None::<Timestamp>);
+
+        if let Some(col_name) = plan.clear_deleted_by {
+            values = values.set(col_name, Option::<Self::UserId>::None);
+            self.set_deleted_by_value(None);
+        }
+        if let Some((col_name, id)) = plan.set_updated_by {
+            values = values.set(col_name, Some(id.clone()));
+            self.set_updated_by_value(Some(id));
+        }
+
+        if let Some(updated_at) = Self::META.updated_at {
+            let now = now_microsecond_timestamp();
+            values = values.set(updated_at.name, now);
+            (updated_at.set)(self, now);
+        }
+
+        let key_value = model_key_value(self)?;
+        table_for::<Self>()?
+            .filter(col(Self::META.key.name()).eq(key_value))
+            .update(values)
+            .await?;
+
+        self.set_deleted_at_value(None);
+        Ok(())
+    }
+
+    async fn force_delete(&mut self) -> laravel::Result<()> {
+        let columns = Self::column_config().map_err(core_err)?;
+        if Self::USES_SOFT_DELETES {
+            let active = self.is_userstamping();
+            let resolved = if active && columns.deleted_by().is_some() {
+                Userstamps::get_user_id::<Self::UserId>().await?
+            } else {
+                None
+            };
+            let plan = plan_deleting(&columns, active, true, self.deleted_by_value(), resolved.as_ref());
+            if let Some((_, id)) = plan.set_deleted_by {
+                self.set_deleted_by_value(Some(id));
+            }
+        }
+
+        let key_value = model_key_value(self)?;
+        let key_repr = key_repr_from_value(&key_value);
+        table_for::<Self>()?
+            .filter(col(Self::META.key.name()).eq(key_value))
+            .delete()
+            .await?;
+
+        self.set_deleted_at_value(None);
+        Userstamps::start_instance::<Self>(&key_repr);
+        Ok(())
+    }
+
+    async fn find_creator<U: Model>(&self) -> laravel::Result<Option<U>> {
+        find_user_by_id::<U, Self::UserId>(self.created_by_value()).await
+    }
+
+    async fn find_editor<U: Model>(&self) -> laravel::Result<Option<U>> {
+        find_user_by_id::<U, Self::UserId>(self.updated_by_value()).await
+    }
+
+    async fn find_destroyer<U: Model>(&self) -> laravel::Result<Option<U>> {
+        find_user_by_id::<U, Self::UserId>(self.deleted_by_value()).await
+    }
+
+    fn creator_query<U: Model>(&self) -> laravel::Result<Builder> {
+        user_lookup_query::<U, Self::UserId>(self.created_by_value())
+    }
+
+    fn editor_query<U: Model>(&self) -> laravel::Result<Builder> {
+        user_lookup_query::<U, Self::UserId>(self.updated_by_value())
+    }
+
+    fn destroyer_query<U: Model>(&self) -> laravel::Result<Builder> {
+        user_lookup_query::<U, Self::UserId>(self.deleted_by_value())
+    }
+}
+
+/// Query-builder extension adding soft-delete scopes and bulk userstamped writes to
+/// [`laravel::db::Builder<M>`].
+///
+/// Mirrors PHP's `Mattiverse\Userstamps\UserstampsScope` (`updateWithUserstamps` and
+/// `deleteWithUserstamps`) plus soft-delete query scopes (`without_trashed`, `only_trashed`).
+pub trait UserstampsQueryExt<M: HasUserstamps>: Sized {
+    /// Excludes soft-deleted rows (`WHERE deleted_at IS NULL`) when `M` defines a `deleted_at`
+    /// column.
+    #[must_use]
+    fn without_trashed(self) -> Self;
+
+    /// Restricts the query to soft-deleted rows (`WHERE deleted_at IS NOT NULL`) when `M` defines
+    /// a `deleted_at` column.
+    #[must_use]
+    fn only_trashed(self) -> Self;
+
+    /// Bulk-updates matching rows while stamping `updated_by` from the active userstamps actor
+    /// (`Builder::updateWithUserstamps($values)` in PHP).
+    ///
+    /// Leaves `updated_by` untouched when userstamping is stopped, `updated_by` is disabled, or no
+    /// user ID is resolved.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if column names fail validation, an async resolver fails, or the database
+    /// update fails.
+    fn update_with_userstamps(&self, values: Values) -> impl Future<Output = laravel::Result<u64>> + Send;
+
+    /// Bulk-deletes matching rows while stamping `deleted_by` without modifying `updated_by`
+    /// (`Builder::deleteWithUserstamps()` in PHP).
+    ///
+    /// On soft-deleting models (`USES_SOFT_DELETES == true`), sets `deleted_at = now` and (when
+    /// userstamping is active, `deleted_by` is enabled, and a user ID is resolved) `deleted_by` on
+    /// matching non-trashed rows without changing `updated_by`. On non-soft-deleting models, issues
+    /// a SQL `DELETE`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if column names fail validation, an async resolver fails, or the database
+    /// query fails.
+    fn delete_with_userstamps(&self) -> impl Future<Output = laravel::Result<u64>> + Send;
+}
+
+impl<M: HasUserstamps> UserstampsQueryExt<M> for Builder<M> {
+    fn without_trashed(self) -> Self {
+        match M::deleted_at_column() {
+            Some(col) => self.filter(col.is_null()),
+            None => self,
+        }
+    }
+
+    fn only_trashed(self) -> Self {
+        match M::deleted_at_column() {
+            Some(col) => self.filter(!col.is_null()),
+            None => self,
+        }
+    }
+
+    async fn update_with_userstamps(&self, mut values: Values) -> laravel::Result<u64> {
+        let columns = M::column_config().map_err(core_err)?;
+        let active = Userstamps::is_userstamping_for::<M>();
+        let resolved = if active && columns.updated_by().is_some() {
+            Userstamps::get_user_id::<M::UserId>().await?
+        } else {
+            None
+        };
+
+        if let Some((col_name, id)) = plan_bulk_update(&columns, active, resolved.as_ref()) {
+            values = values.set(col_name, Some(id));
+        }
+
+        self.update_values(values).await
+    }
+
+    async fn delete_with_userstamps(&self) -> laravel::Result<u64> {
+        let columns = M::column_config().map_err(core_err)?;
+        if !M::USES_SOFT_DELETES {
+            return self.delete().await;
+        }
+        let Some(deleted_at_col) = M::deleted_at_column() else {
+            return Err(core_err(UserstampsError::SoftDeletesDisabled));
+        };
+
+        let active = Userstamps::is_userstamping_for::<M>();
+        let resolved = if active && columns.deleted_by().is_some() {
+            Userstamps::get_user_id::<M::UserId>().await?
+        } else {
+            None
+        };
+
+        let now = now_microsecond_timestamp();
+        let mut values = Values::new().set(deleted_at_col.name(), Some(now));
+        if let Some((col_name, id)) = plan_bulk_delete(&columns, active, resolved.as_ref()) {
+            values = values.set(col_name, Some(id));
+        }
+
+        self.clone().without_trashed().update_values(values).await
+    }
+}
+
+/// Implements [`laravel::model::Hooks`] for a [`HasUserstamps`] model by delegating `creating`,
+/// `updating`, and `deleting` to [`creating`], [`updating`], and [`deleting`].
+///
+/// Use this macro when a model needs no other lifecycle hook logic. If your model has custom hook
+/// logic alongside userstamps, implement `laravel::model::Hooks` manually and call
+/// `laravel_rust_userstamps::creating(draft).await?` and
+/// `laravel_rust_userstamps::updating(self, changes).await?`.
+#[macro_export]
+macro_rules! userstamps_hooks {
+    ($model:ty) => {
+        impl ::laravel::model::Hooks for $model {
+            async fn creating(draft: &mut ::laravel::model::Draft<Self>) -> ::laravel::Result<()> {
+                $crate::creating(draft).await
+            }
+
+            async fn updating(&mut self, changes: &::laravel::model::Changes<Self>) -> ::laravel::Result<()> {
+                $crate::updating(self, changes).await
+            }
+
+            async fn deleting(&self) -> ::laravel::Result<()> {
+                $crate::deleting(self).await
+            }
+        }
+    };
+}
+
+/// Implements [`HasUserstamps`] (and [`laravel::model::Hooks`]) for a `#[model(hooks)]` struct.
+///
+/// # Forms
+///
+/// Standard model with default `created_by` and `updated_by` fields (no soft deletes):
+///
+/// ```ignore
+/// laravel_rust_userstamps::impl_userstamps!(Post, user_id = i64);
+/// ```
+///
+/// Soft-deleting model with default `created_by`, `updated_by`, `deleted_by`, and `deleted_at`:
+///
+/// ```ignore
+/// laravel_rust_userstamps::impl_userstamps!(Post, user_id = i64, soft_deletes);
+/// ```
+///
+/// Custom column field names (pass `none` to disable any stamp column):
+///
+/// ```ignore
+/// laravel_rust_userstamps::impl_userstamps!(
+///     Article,
+///     user_id = i64,
+///     created_by = alt_created_by,
+///     updated_by = alt_updated_by,
+///     deleted_by = alt_deleted_by,
+///     deleted_at = deleted_at,
+/// );
+/// ```
+#[macro_export]
+macro_rules! impl_userstamps {
+    ($model:ident, user_id = $uid:ty $(,)?) => {
+        $crate::impl_userstamps!(
+            $model,
+            user_id = $uid,
+            created_by = created_by,
+            updated_by = updated_by,
+            deleted_by = none,
+            deleted_at = none,
+        );
+    };
+    ($model:ident, user_id = $uid:ty, soft_deletes $(,)?) => {
+        $crate::impl_userstamps!(
+            $model,
+            user_id = $uid,
+            created_by = created_by,
+            updated_by = updated_by,
+            deleted_by = deleted_by,
+            deleted_at = deleted_at,
+        );
+    };
+    (
+        $model:ident,
+        user_id = $uid:ty,
+        created_by = $created:tt,
+        updated_by = $updated:tt,
+        deleted_by = $deleted:tt,
+        deleted_at = $deleted_at:tt $(,)?
+    ) => {
+        impl $crate::HasUserstamps for $model {
+            type UserId = $uid;
+
+            const USES_SOFT_DELETES: bool = $crate::__impl_userstamps_is_some!($deleted_at);
+
+            fn created_by_column()
+            -> ::core::option::Option<::laravel::model::Column<Self, ::core::option::Option<Self::UserId>>>
+            {
+                $crate::__impl_userstamps_col!($model, $created)
+            }
+
+            fn updated_by_column()
+            -> ::core::option::Option<::laravel::model::Column<Self, ::core::option::Option<Self::UserId>>>
+            {
+                $crate::__impl_userstamps_col!($model, $updated)
+            }
+
+            fn deleted_by_column()
+            -> ::core::option::Option<::laravel::model::Column<Self, ::core::option::Option<Self::UserId>>>
+            {
+                $crate::__impl_userstamps_col!($model, $deleted)
+            }
+
+            fn deleted_at_column() -> ::core::option::Option<
+                ::laravel::model::Column<Self, ::core::option::Option<::laravel::time::Timestamp>>,
+            > {
+                $crate::__impl_userstamps_col!($model, $deleted_at)
+            }
+
+            fn created_by_value(&self) -> ::core::option::Option<&Self::UserId> {
+                $crate::__impl_userstamps_get!(self, $created)
+            }
+
+            fn set_created_by_value(&mut self, value: ::core::option::Option<Self::UserId>) {
+                $crate::__impl_userstamps_set!(self, $created, value);
+            }
+
+            fn updated_by_value(&self) -> ::core::option::Option<&Self::UserId> {
+                $crate::__impl_userstamps_get!(self, $updated)
+            }
+
+            fn set_updated_by_value(&mut self, value: ::core::option::Option<Self::UserId>) {
+                $crate::__impl_userstamps_set!(self, $updated, value);
+            }
+
+            fn deleted_by_value(&self) -> ::core::option::Option<&Self::UserId> {
+                $crate::__impl_userstamps_get!(self, $deleted)
+            }
+
+            fn set_deleted_by_value(&mut self, value: ::core::option::Option<Self::UserId>) {
+                $crate::__impl_userstamps_set!(self, $deleted, value);
+            }
+
+            fn deleted_at_value(&self) -> ::core::option::Option<::laravel::time::Timestamp> {
+                $crate::__impl_userstamps_get_copy!(self, $deleted_at)
+            }
+
+            fn set_deleted_at_value(&mut self, value: ::core::option::Option<::laravel::time::Timestamp>) {
+                $crate::__impl_userstamps_set!(self, $deleted_at, value);
+            }
+        }
+
+        $crate::userstamps_hooks!($model);
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __impl_userstamps_is_some {
+    (none) => {
+        false
+    };
+    ($field:ident) => {
+        true
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __impl_userstamps_col {
+    ($model:ident, none) => {
+        ::core::option::Option::None
+    };
+    ($model:ident, $field:ident) => {
+        ::core::option::Option::Some($model::$field)
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __impl_userstamps_get {
+    ($self:ident, none) => {
+        ::core::option::Option::None
+    };
+    ($self:ident, $field:ident) => {
+        $self.$field.as_ref()
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __impl_userstamps_get_copy {
+    ($self:ident, none) => {
+        ::core::option::Option::None
+    };
+    ($self:ident, $field:ident) => {
+        $self.$field
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __impl_userstamps_set {
+    ($self:ident, none, $value:ident) => {
+        let _ = $value;
+    };
+    ($self:ident, $field:ident, $value:ident) => {
+        $self.$field = $value;
+    };
+}
