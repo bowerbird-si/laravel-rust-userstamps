@@ -1,0 +1,13 @@
+{
+    "name": "bowerbird-si/laravel-rust-userstamps-conformance",
+    "description": "The PHP oracle for laravel-rust-userstamps's conformance fixtures.",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": "^8.4",
+        "wildside/userstamps": "4.0.0"
+    },
+    "config": {
+        "sort-packages": true
+    }
+}
