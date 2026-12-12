@@ -1,0 +1,403 @@
+{
+    "generated_by": {
+        "generator": "conformance/php/generate.php",
+        "php": "8.5.12",
+        "packages": {
+            "brick/math": "1.0.0",
+            "carbonphp/carbon-doctrine-types": "3.2.1",
+            "doctrine/inflector": "2.1.1",
+            "illuminate/bus": "v13.46.0",
+            "illuminate/collections": "v13.46.0",
+            "illuminate/conditionable": "v13.46.0",
+            "illuminate/config": "v13.46.0",
+            "illuminate/container": "v13.46.0",
+            "illuminate/contracts": "v13.46.0",
+            "illuminate/database": "v13.46.0",
+            "illuminate/events": "v13.46.0",
+            "illuminate/macroable": "v13.46.0",
+            "illuminate/pipeline": "v13.46.0",
+            "illuminate/reflection": "v13.46.0",
+            "illuminate/support": "v13.46.0",
+            "laravel/serializable-closure": "v2.2.0",
+            "nesbot/carbon": "3.15.2",
+            "psr/clock": "1.0.0",
+            "psr/container": "2.0.2",
+            "psr/simple-cache": "3.0.0",
+            "symfony/clock": "v8.2.0",
+            "symfony/polyfill-mbstring": "v1.44.1",
+            "symfony/polyfill-php84": "v1.43.0",
+            "symfony/polyfill-php85": "v1.44.0",
+            "symfony/polyfill-php86": "v1.44.1",
+            "symfony/polyfill-time": "v1.42.0",
+            "symfony/translation": "v8.2.1",
+            "symfony/translation-contracts": "v3.8.1",
+            "voku/portable-ascii": "2.1.1",
+            "wildside/userstamps": "4.0.0"
+        }
+    },
+    "group": "query-scope",
+    "cases": [
+        {
+            "id": "query:update-with-userstamps-authenticated",
+            "in": {
+                "model": "standard",
+                "seed": [
+                    {
+                        "auth": 1,
+                        "bar": "match"
+                    },
+                    {
+                        "auth": 1,
+                        "bar": "other"
+                    }
+                ],
+                "action": {
+                    "op": "update_with_userstamps",
+                    "auth": 2,
+                    "where_bar": "match",
+                    "set_bar": "updated"
+                }
+            },
+            "out": {
+                "affected": 1,
+                "rows": [
+                    {
+                        "id": 1,
+                        "bar": "updated",
+                        "trashed": false,
+                        "created_by": 1,
+                        "updated_by": 2,
+                        "deleted_by": null,
+                        "alt_created_by": null,
+                        "alt_updated_by": null,
+                        "alt_deleted_by": null
+                    },
+                    {
+                        "id": 2,
+                        "bar": "other",
+                        "trashed": false,
+                        "created_by": 1,
+                        "updated_by": 1,
+                        "deleted_by": null,
+                        "alt_created_by": null,
+                        "alt_updated_by": null,
+                        "alt_deleted_by": null
+                    }
+                ]
+            }
+        },
+        {
+            "id": "query:update-with-userstamps-unauthenticated",
+            "in": {
+                "model": "standard",
+                "seed": [
+                    {
+                        "auth": 1,
+                        "bar": "match"
+                    }
+                ],
+                "action": {
+                    "op": "update_with_userstamps",
+                    "auth": null,
+                    "where_bar": "match",
+                    "set_bar": "updated"
+                }
+            },
+            "out": {
+                "affected": 1,
+                "rows": [
+                    {
+                        "id": 1,
+                        "bar": "updated",
+                        "trashed": false,
+                        "created_by": 1,
+                        "updated_by": 1,
+                        "deleted_by": null,
+                        "alt_created_by": null,
+                        "alt_updated_by": null,
+                        "alt_deleted_by": null
+                    }
+                ]
+            }
+        },
+        {
+            "id": "query:update-with-userstamps-custom-columns",
+            "in": {
+                "model": "custom_columns",
+                "seed": [
+                    {
+                        "auth": 1,
+                        "bar": "match"
+                    }
+                ],
+                "action": {
+                    "op": "update_with_userstamps",
+                    "auth": 2,
+                    "where_bar": "match",
+                    "set_bar": "updated"
+                }
+            },
+            "out": {
+                "affected": 1,
+                "rows": [
+                    {
+                        "id": 1,
+                        "bar": "updated",
+                        "trashed": false,
+                        "created_by": null,
+                        "updated_by": null,
+                        "deleted_by": null,
+                        "alt_created_by": 1,
+                        "alt_updated_by": 2,
+                        "alt_deleted_by": null
+                    }
+                ]
+            }
+        },
+        {
+            "id": "query:update-with-userstamps-multiple-rows",
+            "in": {
+                "model": "standard",
+                "seed": [
+                    {
+                        "auth": 1,
+                        "bar": "batch"
+                    },
+                    {
+                        "auth": 3,
+                        "bar": "batch"
+                    },
+                    {
+                        "auth": 1,
+                        "bar": "keep"
+                    }
+                ],
+                "action": {
+                    "op": "update_with_userstamps",
+                    "auth": 2,
+                    "where_bar": "batch",
+                    "set_bar": "done"
+                }
+            },
+            "out": {
+                "affected": 2,
+                "rows": [
+                    {
+                        "id": 1,
+                        "bar": "done",
+                        "trashed": false,
+                        "created_by": 1,
+                        "updated_by": 2,
+                        "deleted_by": null,
+                        "alt_created_by": null,
+                        "alt_updated_by": null,
+                        "alt_deleted_by": null
+                    },
+                    {
+                        "id": 2,
+                        "bar": "done",
+                        "trashed": false,
+                        "created_by": 3,
+                        "updated_by": 2,
+                        "deleted_by": null,
+                        "alt_created_by": null,
+                        "alt_updated_by": null,
+                        "alt_deleted_by": null
+                    },
+                    {
+                        "id": 3,
+                        "bar": "keep",
+                        "trashed": false,
+                        "created_by": 1,
+                        "updated_by": 1,
+                        "deleted_by": null,
+                        "alt_created_by": null,
+                        "alt_updated_by": null,
+                        "alt_deleted_by": null
+                    }
+                ]
+            }
+        },
+        {
+            "id": "query:delete-with-userstamps-soft-deletes",
+            "in": {
+                "model": "soft_deletes",
+                "seed": [
+                    {
+                        "auth": 1,
+                        "bar": "match"
+                    },
+                    {
+                        "auth": 1,
+                        "bar": "keep"
+                    }
+                ],
+                "action": {
+                    "op": "delete_with_userstamps",
+                    "auth": 2,
+                    "where_bar": "match"
+                }
+            },
+            "out": {
+                "affected": 1,
+                "rows": [
+                    {
+                        "id": 1,
+                        "bar": "match",
+                        "trashed": true,
+                        "created_by": 1,
+                        "updated_by": 1,
+                        "deleted_by": 2,
+                        "alt_created_by": null,
+                        "alt_updated_by": null,
+                        "alt_deleted_by": null
+                    },
+                    {
+                        "id": 2,
+                        "bar": "keep",
+                        "trashed": false,
+                        "created_by": 1,
+                        "updated_by": 1,
+                        "deleted_by": null,
+                        "alt_created_by": null,
+                        "alt_updated_by": null,
+                        "alt_deleted_by": null
+                    }
+                ]
+            }
+        },
+        {
+            "id": "query:delete-with-userstamps-preserves-updated-by",
+            "in": {
+                "model": "soft_deletes",
+                "seed": [
+                    {
+                        "auth": 1,
+                        "bar": "match"
+                    }
+                ],
+                "action": {
+                    "op": "delete_with_userstamps",
+                    "auth": 2,
+                    "where_bar": "match"
+                }
+            },
+            "out": {
+                "affected": 1,
+                "rows": [
+                    {
+                        "id": 1,
+                        "bar": "match",
+                        "trashed": true,
+                        "created_by": 1,
+                        "updated_by": 1,
+                        "deleted_by": 2,
+                        "alt_created_by": null,
+                        "alt_updated_by": null,
+                        "alt_deleted_by": null
+                    }
+                ]
+            }
+        },
+        {
+            "id": "query:delete-with-userstamps-unauthenticated",
+            "in": {
+                "model": "soft_deletes",
+                "seed": [
+                    {
+                        "auth": 1,
+                        "bar": "match"
+                    }
+                ],
+                "action": {
+                    "op": "delete_with_userstamps",
+                    "auth": null,
+                    "where_bar": "match"
+                }
+            },
+            "out": {
+                "affected": 1,
+                "rows": [
+                    {
+                        "id": 1,
+                        "bar": "match",
+                        "trashed": true,
+                        "created_by": 1,
+                        "updated_by": 1,
+                        "deleted_by": null,
+                        "alt_created_by": null,
+                        "alt_updated_by": null,
+                        "alt_deleted_by": null
+                    }
+                ]
+            }
+        },
+        {
+            "id": "query:delete-with-userstamps-custom-columns",
+            "in": {
+                "model": "custom_columns",
+                "seed": [
+                    {
+                        "auth": 1,
+                        "bar": "match"
+                    }
+                ],
+                "action": {
+                    "op": "delete_with_userstamps",
+                    "auth": 2,
+                    "where_bar": "match"
+                }
+            },
+            "out": {
+                "affected": 1,
+                "rows": [
+                    {
+                        "id": 1,
+                        "bar": "match",
+                        "trashed": true,
+                        "created_by": null,
+                        "updated_by": null,
+                        "deleted_by": null,
+                        "alt_created_by": 1,
+                        "alt_updated_by": 1,
+                        "alt_deleted_by": 2
+                    }
+                ]
+            }
+        },
+        {
+            "id": "query:delete-with-userstamps-with-resolver",
+            "in": {
+                "model": "soft_deletes",
+                "seed": [
+                    {
+                        "auth": 1,
+                        "bar": "match"
+                    }
+                ],
+                "action": {
+                    "op": "delete_with_userstamps",
+                    "auth": 1,
+                    "resolver": 3,
+                    "where_bar": "match"
+                }
+            },
+            "out": {
+                "affected": 1,
+                "rows": [
+                    {
+                        "id": 1,
+                        "bar": "match",
+                        "trashed": true,
+                        "created_by": 1,
+                        "updated_by": 1,
+                        "deleted_by": 3,
+                        "alt_created_by": null,
+                        "alt_updated_by": null,
+                        "alt_deleted_by": null
+                    }
+                ]
+            }
+        }
+    ]
+}

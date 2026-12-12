@@ -1,0 +1,231 @@
+{
+    "generated_by": {
+        "generator": "conformance/php/generate.php",
+        "php": "8.5.12",
+        "packages": {
+            "brick/math": "1.0.0",
+            "carbonphp/carbon-doctrine-types": "3.2.1",
+            "doctrine/inflector": "2.1.1",
+            "illuminate/bus": "v13.46.0",
+            "illuminate/collections": "v13.46.0",
+            "illuminate/conditionable": "v13.46.0",
+            "illuminate/config": "v13.46.0",
+            "illuminate/container": "v13.46.0",
+            "illuminate/contracts": "v13.46.0",
+            "illuminate/database": "v13.46.0",
+            "illuminate/events": "v13.46.0",
+            "illuminate/macroable": "v13.46.0",
+            "illuminate/pipeline": "v13.46.0",
+            "illuminate/reflection": "v13.46.0",
+            "illuminate/support": "v13.46.0",
+            "laravel/serializable-closure": "v2.2.0",
+            "nesbot/carbon": "3.15.2",
+            "psr/clock": "1.0.0",
+            "psr/container": "2.0.2",
+            "psr/simple-cache": "3.0.0",
+            "symfony/clock": "v8.2.0",
+            "symfony/polyfill-mbstring": "v1.44.1",
+            "symfony/polyfill-php84": "v1.43.0",
+            "symfony/polyfill-php85": "v1.44.0",
+            "symfony/polyfill-php86": "v1.44.1",
+            "symfony/polyfill-time": "v1.42.0",
+            "symfony/translation": "v8.2.1",
+            "symfony/translation-contracts": "v3.8.1",
+            "voku/portable-ascii": "2.1.1",
+            "wildside/userstamps": "4.0.0"
+        }
+    },
+    "group": "migrations",
+    "cases": [
+        {
+            "id": "migration:userstamps",
+            "in": {
+                "create": [
+                    "id",
+                    "userstamps"
+                ],
+                "alter": []
+            },
+            "out": {
+                "columns": [
+                    {
+                        "name": "id",
+                        "type": "integer",
+                        "nullable": false
+                    },
+                    {
+                        "name": "created_by",
+                        "type": "integer",
+                        "nullable": true
+                    },
+                    {
+                        "name": "updated_by",
+                        "type": "integer",
+                        "nullable": true
+                    }
+                ]
+            }
+        },
+        {
+            "id": "migration:userstamp-soft-deletes",
+            "in": {
+                "create": [
+                    "id",
+                    "userstampSoftDeletes"
+                ],
+                "alter": []
+            },
+            "out": {
+                "columns": [
+                    {
+                        "name": "id",
+                        "type": "integer",
+                        "nullable": false
+                    },
+                    {
+                        "name": "deleted_by",
+                        "type": "integer",
+                        "nullable": true
+                    }
+                ]
+            }
+        },
+        {
+            "id": "migration:drop-userstamps",
+            "in": {
+                "create": [
+                    "id",
+                    "userstamps"
+                ],
+                "alter": [
+                    "dropUserstamps"
+                ]
+            },
+            "out": {
+                "columns": [
+                    {
+                        "name": "id",
+                        "type": "integer",
+                        "nullable": false
+                    }
+                ]
+            }
+        },
+        {
+            "id": "migration:drop-userstamp-soft-deletes",
+            "in": {
+                "create": [
+                    "id",
+                    "userstampSoftDeletes"
+                ],
+                "alter": [
+                    "dropUserstampSoftDeletes"
+                ]
+            },
+            "out": {
+                "columns": [
+                    {
+                        "name": "id",
+                        "type": "integer",
+                        "nullable": false
+                    }
+                ]
+            }
+        },
+        {
+            "id": "migration:userstamps-uuid",
+            "in": {
+                "create": [
+                    "uuid_id",
+                    "userstampsUuid"
+                ],
+                "alter": []
+            },
+            "out": {
+                "columns": [
+                    {
+                        "name": "id",
+                        "type": "varchar",
+                        "nullable": false
+                    },
+                    {
+                        "name": "created_by",
+                        "type": "varchar",
+                        "nullable": true
+                    },
+                    {
+                        "name": "updated_by",
+                        "type": "varchar",
+                        "nullable": true
+                    }
+                ]
+            }
+        },
+        {
+            "id": "migration:userstamps-uuid-soft-deletes",
+            "in": {
+                "create": [
+                    "id",
+                    "userstampsUuidSoftDeletes"
+                ],
+                "alter": []
+            },
+            "out": {
+                "columns": [
+                    {
+                        "name": "id",
+                        "type": "integer",
+                        "nullable": false
+                    },
+                    {
+                        "name": "deleted_by",
+                        "type": "varchar",
+                        "nullable": true
+                    }
+                ]
+            }
+        },
+        {
+            "id": "migration:drop-userstamps-uuid",
+            "in": {
+                "create": [
+                    "id",
+                    "userstampsUuid"
+                ],
+                "alter": [
+                    "dropUserstampsUuid"
+                ]
+            },
+            "out": {
+                "columns": [
+                    {
+                        "name": "id",
+                        "type": "integer",
+                        "nullable": false
+                    }
+                ]
+            }
+        },
+        {
+            "id": "migration:drop-userstamps-uuid-soft-deletes",
+            "in": {
+                "create": [
+                    "id",
+                    "userstampsUuidSoftDeletes"
+                ],
+                "alter": [
+                    "dropUserstampsUuidSoftDeletes"
+                ]
+            },
+            "out": {
+                "columns": [
+                    {
+                        "name": "id",
+                        "type": "integer",
+                        "nullable": false
+                    }
+                ]
+            }
+        }
+    ]
+}

@@ -1,0 +1,1847 @@
+{
+    "generated_by": {
+        "generator": "conformance/php/generate.php",
+        "php": "8.5.12",
+        "packages": {
+            "brick/math": "1.0.0",
+            "carbonphp/carbon-doctrine-types": "3.2.1",
+            "doctrine/inflector": "2.1.1",
+            "illuminate/bus": "v13.46.0",
+            "illuminate/collections": "v13.46.0",
+            "illuminate/conditionable": "v13.46.0",
+            "illuminate/config": "v13.46.0",
+            "illuminate/container": "v13.46.0",
+            "illuminate/contracts": "v13.46.0",
+            "illuminate/database": "v13.46.0",
+            "illuminate/events": "v13.46.0",
+            "illuminate/macroable": "v13.46.0",
+            "illuminate/pipeline": "v13.46.0",
+            "illuminate/reflection": "v13.46.0",
+            "illuminate/support": "v13.46.0",
+            "laravel/serializable-closure": "v2.2.0",
+            "nesbot/carbon": "3.15.2",
+            "psr/clock": "1.0.0",
+            "psr/container": "2.0.2",
+            "psr/simple-cache": "3.0.0",
+            "symfony/clock": "v8.2.0",
+            "symfony/polyfill-mbstring": "v1.44.1",
+            "symfony/polyfill-php84": "v1.43.0",
+            "symfony/polyfill-php85": "v1.44.0",
+            "symfony/polyfill-php86": "v1.44.1",
+            "symfony/polyfill-time": "v1.42.0",
+            "symfony/translation": "v8.2.1",
+            "symfony/translation-contracts": "v3.8.1",
+            "voku/portable-ascii": "2.1.1",
+            "wildside/userstamps": "4.0.0"
+        }
+    },
+    "group": "lifecycle",
+    "cases": [
+        {
+            "id": "lifecycle:create-authenticated",
+            "in": {
+                "model": "standard",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": 1
+                    },
+                    {
+                        "op": "create",
+                        "bar": "alpha"
+                    }
+                ]
+            },
+            "out": {
+                "using_soft_deletes": false,
+                "columns": {
+                    "created_by": "created_by",
+                    "updated_by": "updated_by",
+                    "deleted_by": "deleted_by"
+                },
+                "steps": [
+                    {
+                        "op": "create",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": false,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "id": "lifecycle:create-guest",
+            "in": {
+                "model": "standard",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": null
+                    },
+                    {
+                        "op": "create",
+                        "bar": "alpha"
+                    }
+                ]
+            },
+            "out": {
+                "using_soft_deletes": false,
+                "columns": {
+                    "created_by": "created_by",
+                    "updated_by": "updated_by",
+                    "deleted_by": "deleted_by"
+                },
+                "steps": [
+                    {
+                        "op": "create",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": null,
+                            "updated_by": null,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": false,
+                            "created_by": null,
+                            "updated_by": null,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "id": "lifecycle:create-preserves-explicit-both",
+            "in": {
+                "model": "standard",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": 1
+                    },
+                    {
+                        "op": "create",
+                        "bar": "alpha",
+                        "explicit": {
+                            "created_by": 2,
+                            "updated_by": 3
+                        }
+                    }
+                ]
+            },
+            "out": {
+                "using_soft_deletes": false,
+                "columns": {
+                    "created_by": "created_by",
+                    "updated_by": "updated_by",
+                    "deleted_by": "deleted_by"
+                },
+                "steps": [
+                    {
+                        "op": "create",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 2,
+                            "updated_by": 3,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": false,
+                            "created_by": 2,
+                            "updated_by": 3,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "id": "lifecycle:create-preserves-explicit-created-only",
+            "in": {
+                "model": "standard",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": 1
+                    },
+                    {
+                        "op": "create",
+                        "bar": "alpha",
+                        "explicit": {
+                            "created_by": 2
+                        }
+                    }
+                ]
+            },
+            "out": {
+                "using_soft_deletes": false,
+                "columns": {
+                    "created_by": "created_by",
+                    "updated_by": "updated_by",
+                    "deleted_by": "deleted_by"
+                },
+                "steps": [
+                    {
+                        "op": "create",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 2,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": false,
+                            "created_by": 2,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "id": "lifecycle:create-preserves-explicit-updated-only",
+            "in": {
+                "model": "standard",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": 1
+                    },
+                    {
+                        "op": "create",
+                        "bar": "alpha",
+                        "explicit": {
+                            "updated_by": 3
+                        }
+                    }
+                ]
+            },
+            "out": {
+                "using_soft_deletes": false,
+                "columns": {
+                    "created_by": "created_by",
+                    "updated_by": "updated_by",
+                    "deleted_by": "deleted_by"
+                },
+                "steps": [
+                    {
+                        "op": "create",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 3,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": false,
+                            "created_by": 1,
+                            "updated_by": 3,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "id": "lifecycle:update-authenticated",
+            "in": {
+                "model": "standard",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": 1
+                    },
+                    {
+                        "op": "create",
+                        "bar": "alpha"
+                    },
+                    {
+                        "op": "auth",
+                        "user_id": 2
+                    },
+                    {
+                        "op": "update",
+                        "bar": "beta"
+                    }
+                ]
+            },
+            "out": {
+                "using_soft_deletes": false,
+                "columns": {
+                    "created_by": "created_by",
+                    "updated_by": "updated_by",
+                    "deleted_by": "deleted_by"
+                },
+                "steps": [
+                    {
+                        "op": "create",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": false,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    },
+                    {
+                        "op": "update",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 2,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "beta",
+                            "trashed": false,
+                            "created_by": 1,
+                            "updated_by": 2,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "id": "lifecycle:update-guest-preserves-updated-by",
+            "in": {
+                "model": "standard",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": 1
+                    },
+                    {
+                        "op": "create",
+                        "bar": "alpha"
+                    },
+                    {
+                        "op": "auth",
+                        "user_id": null
+                    },
+                    {
+                        "op": "update",
+                        "bar": "beta"
+                    }
+                ]
+            },
+            "out": {
+                "using_soft_deletes": false,
+                "columns": {
+                    "created_by": "created_by",
+                    "updated_by": "updated_by",
+                    "deleted_by": "deleted_by"
+                },
+                "steps": [
+                    {
+                        "op": "create",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": false,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    },
+                    {
+                        "op": "update",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "beta",
+                            "trashed": false,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "id": "lifecycle:update-noop-unchanged-attributes",
+            "in": {
+                "model": "standard",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": 1
+                    },
+                    {
+                        "op": "create",
+                        "bar": "alpha"
+                    },
+                    {
+                        "op": "auth",
+                        "user_id": 2
+                    },
+                    {
+                        "op": "update",
+                        "bar": "alpha"
+                    }
+                ]
+            },
+            "out": {
+                "using_soft_deletes": false,
+                "columns": {
+                    "created_by": "created_by",
+                    "updated_by": "updated_by",
+                    "deleted_by": "deleted_by"
+                },
+                "steps": [
+                    {
+                        "op": "create",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": false,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    },
+                    {
+                        "op": "update",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": false,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "id": "lifecycle:soft-delete-authenticated",
+            "in": {
+                "model": "soft_deletes",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": 1
+                    },
+                    {
+                        "op": "create",
+                        "bar": "alpha"
+                    },
+                    {
+                        "op": "delete"
+                    }
+                ]
+            },
+            "out": {
+                "using_soft_deletes": true,
+                "columns": {
+                    "created_by": "created_by",
+                    "updated_by": "updated_by",
+                    "deleted_by": "deleted_by"
+                },
+                "steps": [
+                    {
+                        "op": "create",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": false,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    },
+                    {
+                        "op": "delete",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": true,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": 1,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": true,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": 1,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "id": "lifecycle:soft-delete-guest",
+            "in": {
+                "model": "soft_deletes",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": null
+                    },
+                    {
+                        "op": "create",
+                        "bar": "alpha"
+                    },
+                    {
+                        "op": "delete"
+                    }
+                ]
+            },
+            "out": {
+                "using_soft_deletes": true,
+                "columns": {
+                    "created_by": "created_by",
+                    "updated_by": "updated_by",
+                    "deleted_by": "deleted_by"
+                },
+                "steps": [
+                    {
+                        "op": "create",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": null,
+                            "updated_by": null,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": false,
+                            "created_by": null,
+                            "updated_by": null,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    },
+                    {
+                        "op": "delete",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": true,
+                        "memory": {
+                            "created_by": null,
+                            "updated_by": null,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": true,
+                            "created_by": null,
+                            "updated_by": null,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "id": "lifecycle:soft-delete-preserves-updated-by",
+            "in": {
+                "model": "soft_deletes",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": 1
+                    },
+                    {
+                        "op": "create",
+                        "bar": "alpha"
+                    },
+                    {
+                        "op": "auth",
+                        "user_id": 2
+                    },
+                    {
+                        "op": "delete"
+                    }
+                ]
+            },
+            "out": {
+                "using_soft_deletes": true,
+                "columns": {
+                    "created_by": "created_by",
+                    "updated_by": "updated_by",
+                    "deleted_by": "deleted_by"
+                },
+                "steps": [
+                    {
+                        "op": "create",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": false,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    },
+                    {
+                        "op": "delete",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": true,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": 2,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": true,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": 2,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "id": "lifecycle:soft-delete-preserves-explicit-deleted-by",
+            "in": {
+                "model": "soft_deletes",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": 1
+                    },
+                    {
+                        "op": "create",
+                        "bar": "alpha"
+                    },
+                    {
+                        "op": "auth",
+                        "user_id": 2
+                    },
+                    {
+                        "op": "delete",
+                        "explicit_deleted_by": 3
+                    }
+                ]
+            },
+            "out": {
+                "using_soft_deletes": true,
+                "columns": {
+                    "created_by": "created_by",
+                    "updated_by": "updated_by",
+                    "deleted_by": "deleted_by"
+                },
+                "steps": [
+                    {
+                        "op": "create",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": false,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    },
+                    {
+                        "op": "delete",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": true,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": 3,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": true,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": 3,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "id": "lifecycle:restore-same-user",
+            "in": {
+                "model": "soft_deletes",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": 1
+                    },
+                    {
+                        "op": "create",
+                        "bar": "alpha"
+                    },
+                    {
+                        "op": "delete"
+                    },
+                    {
+                        "op": "restore"
+                    }
+                ]
+            },
+            "out": {
+                "using_soft_deletes": true,
+                "columns": {
+                    "created_by": "created_by",
+                    "updated_by": "updated_by",
+                    "deleted_by": "deleted_by"
+                },
+                "steps": [
+                    {
+                        "op": "create",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": false,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    },
+                    {
+                        "op": "delete",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": true,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": 1,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": true,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": 1,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    },
+                    {
+                        "op": "restore",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": false,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "id": "lifecycle:restore-different-user",
+            "in": {
+                "model": "soft_deletes",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": 1
+                    },
+                    {
+                        "op": "create",
+                        "bar": "alpha"
+                    },
+                    {
+                        "op": "auth",
+                        "user_id": 2
+                    },
+                    {
+                        "op": "delete"
+                    },
+                    {
+                        "op": "auth",
+                        "user_id": 3
+                    },
+                    {
+                        "op": "restore"
+                    }
+                ]
+            },
+            "out": {
+                "using_soft_deletes": true,
+                "columns": {
+                    "created_by": "created_by",
+                    "updated_by": "updated_by",
+                    "deleted_by": "deleted_by"
+                },
+                "steps": [
+                    {
+                        "op": "create",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": false,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    },
+                    {
+                        "op": "delete",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": true,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": 2,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": true,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": 2,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    },
+                    {
+                        "op": "restore",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 3,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": false,
+                            "created_by": 1,
+                            "updated_by": 3,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "id": "lifecycle:restore-guest",
+            "in": {
+                "model": "soft_deletes",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": 1
+                    },
+                    {
+                        "op": "create",
+                        "bar": "alpha"
+                    },
+                    {
+                        "op": "auth",
+                        "user_id": 2
+                    },
+                    {
+                        "op": "delete"
+                    },
+                    {
+                        "op": "auth",
+                        "user_id": null
+                    },
+                    {
+                        "op": "restore"
+                    }
+                ]
+            },
+            "out": {
+                "using_soft_deletes": true,
+                "columns": {
+                    "created_by": "created_by",
+                    "updated_by": "updated_by",
+                    "deleted_by": "deleted_by"
+                },
+                "steps": [
+                    {
+                        "op": "create",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": false,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    },
+                    {
+                        "op": "delete",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": true,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": 2,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": true,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": 2,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    },
+                    {
+                        "op": "restore",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": false,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "id": "lifecycle:restore-when-stopped",
+            "in": {
+                "model": "soft_deletes",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": 1
+                    },
+                    {
+                        "op": "create",
+                        "bar": "alpha"
+                    },
+                    {
+                        "op": "auth",
+                        "user_id": 2
+                    },
+                    {
+                        "op": "delete"
+                    },
+                    {
+                        "op": "stop_userstamping"
+                    },
+                    {
+                        "op": "auth",
+                        "user_id": 3
+                    },
+                    {
+                        "op": "restore"
+                    }
+                ]
+            },
+            "out": {
+                "using_soft_deletes": true,
+                "columns": {
+                    "created_by": "created_by",
+                    "updated_by": "updated_by",
+                    "deleted_by": "deleted_by"
+                },
+                "steps": [
+                    {
+                        "op": "create",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": false,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    },
+                    {
+                        "op": "delete",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": true,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": 2,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": true,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": 2,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    },
+                    {
+                        "op": "stop_userstamping",
+                        "is_userstamping": false
+                    },
+                    {
+                        "op": "restore",
+                        "is_userstamping": false,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": 2,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": false,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": 2,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "id": "lifecycle:force-delete-authenticated",
+            "in": {
+                "model": "soft_deletes",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": 1
+                    },
+                    {
+                        "op": "create",
+                        "bar": "alpha"
+                    },
+                    {
+                        "op": "auth",
+                        "user_id": 2
+                    },
+                    {
+                        "op": "force_delete"
+                    }
+                ]
+            },
+            "out": {
+                "using_soft_deletes": true,
+                "columns": {
+                    "created_by": "created_by",
+                    "updated_by": "updated_by",
+                    "deleted_by": "deleted_by"
+                },
+                "steps": [
+                    {
+                        "op": "create",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": false,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    },
+                    {
+                        "op": "force_delete",
+                        "is_userstamping": true,
+                        "exists_in_db": false,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": 2,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": null
+                    }
+                ]
+            }
+        },
+        {
+            "id": "lifecycle:force-delete-after-soft-delete",
+            "in": {
+                "model": "soft_deletes",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": 1
+                    },
+                    {
+                        "op": "create",
+                        "bar": "alpha"
+                    },
+                    {
+                        "op": "auth",
+                        "user_id": 2
+                    },
+                    {
+                        "op": "delete"
+                    },
+                    {
+                        "op": "auth",
+                        "user_id": 3
+                    },
+                    {
+                        "op": "force_delete"
+                    }
+                ]
+            },
+            "out": {
+                "using_soft_deletes": true,
+                "columns": {
+                    "created_by": "created_by",
+                    "updated_by": "updated_by",
+                    "deleted_by": "deleted_by"
+                },
+                "steps": [
+                    {
+                        "op": "create",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": false,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    },
+                    {
+                        "op": "delete",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": true,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": 2,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": true,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": 2,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    },
+                    {
+                        "op": "force_delete",
+                        "is_userstamping": true,
+                        "exists_in_db": false,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": 2,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": null
+                    }
+                ]
+            }
+        },
+        {
+            "id": "lifecycle:hard-delete-standard-model",
+            "in": {
+                "model": "standard",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": 1
+                    },
+                    {
+                        "op": "create",
+                        "bar": "alpha"
+                    },
+                    {
+                        "op": "auth",
+                        "user_id": 2
+                    },
+                    {
+                        "op": "delete"
+                    }
+                ]
+            },
+            "out": {
+                "using_soft_deletes": false,
+                "columns": {
+                    "created_by": "created_by",
+                    "updated_by": "updated_by",
+                    "deleted_by": "deleted_by"
+                },
+                "steps": [
+                    {
+                        "op": "create",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": false,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    },
+                    {
+                        "op": "delete",
+                        "is_userstamping": true,
+                        "exists_in_db": false,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": null
+                    }
+                ]
+            }
+        },
+        {
+            "id": "lifecycle:stop-userstamping-update-and-delete",
+            "in": {
+                "model": "soft_deletes",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": 1
+                    },
+                    {
+                        "op": "create",
+                        "bar": "alpha"
+                    },
+                    {
+                        "op": "stop_userstamping"
+                    },
+                    {
+                        "op": "auth",
+                        "user_id": 2
+                    },
+                    {
+                        "op": "update",
+                        "bar": "beta"
+                    },
+                    {
+                        "op": "delete"
+                    }
+                ]
+            },
+            "out": {
+                "using_soft_deletes": true,
+                "columns": {
+                    "created_by": "created_by",
+                    "updated_by": "updated_by",
+                    "deleted_by": "deleted_by"
+                },
+                "steps": [
+                    {
+                        "op": "create",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": false,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    },
+                    {
+                        "op": "stop_userstamping",
+                        "is_userstamping": false
+                    },
+                    {
+                        "op": "update",
+                        "is_userstamping": false,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "beta",
+                            "trashed": false,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    },
+                    {
+                        "op": "delete",
+                        "is_userstamping": false,
+                        "exists_in_db": true,
+                        "trashed": true,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "beta",
+                            "trashed": true,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "id": "lifecycle:stop-then-start-userstamping",
+            "in": {
+                "model": "soft_deletes",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": 1
+                    },
+                    {
+                        "op": "create",
+                        "bar": "alpha"
+                    },
+                    {
+                        "op": "stop_userstamping"
+                    },
+                    {
+                        "op": "start_userstamping"
+                    },
+                    {
+                        "op": "auth",
+                        "user_id": 2
+                    },
+                    {
+                        "op": "update",
+                        "bar": "beta"
+                    },
+                    {
+                        "op": "delete"
+                    }
+                ]
+            },
+            "out": {
+                "using_soft_deletes": true,
+                "columns": {
+                    "created_by": "created_by",
+                    "updated_by": "updated_by",
+                    "deleted_by": "deleted_by"
+                },
+                "steps": [
+                    {
+                        "op": "create",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": false,
+                            "created_by": 1,
+                            "updated_by": 1,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    },
+                    {
+                        "op": "stop_userstamping",
+                        "is_userstamping": false
+                    },
+                    {
+                        "op": "start_userstamping",
+                        "is_userstamping": true
+                    },
+                    {
+                        "op": "update",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 2,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "beta",
+                            "trashed": false,
+                            "created_by": 1,
+                            "updated_by": 2,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    },
+                    {
+                        "op": "delete",
+                        "is_userstamping": true,
+                        "exists_in_db": true,
+                        "trashed": true,
+                        "memory": {
+                            "created_by": 1,
+                            "updated_by": 2,
+                            "deleted_by": 2,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "beta",
+                            "trashed": true,
+                            "created_by": 1,
+                            "updated_by": 2,
+                            "deleted_by": 2,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "id": "lifecycle:stop-before-create",
+            "in": {
+                "model": "soft_deletes",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": 1
+                    },
+                    {
+                        "op": "create_stopped",
+                        "bar": "alpha"
+                    }
+                ]
+            },
+            "out": {
+                "using_soft_deletes": true,
+                "columns": {
+                    "created_by": "created_by",
+                    "updated_by": "updated_by",
+                    "deleted_by": "deleted_by"
+                },
+                "steps": [
+                    {
+                        "op": "create_stopped",
+                        "is_userstamping": false,
+                        "exists_in_db": true,
+                        "trashed": false,
+                        "memory": {
+                            "created_by": null,
+                            "updated_by": null,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        },
+                        "db": {
+                            "bar": "alpha",
+                            "trashed": false,
+                            "created_by": null,
+                            "updated_by": null,
+                            "deleted_by": null,
+                            "alt_created_by": null,
+                            "alt_updated_by": null,
+                            "alt_deleted_by": null
+                        }
+                    }
+                ]
+            }
+        }
+    ]
+}

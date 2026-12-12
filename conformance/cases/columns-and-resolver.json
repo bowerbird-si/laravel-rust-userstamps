@@ -1,0 +1,117 @@
+{
+  "group": "columns-and-resolver",
+  "description": "Default, custom, and null column constants, plus default Auth::id() and custom Userstamps::resolveUsing() resolution.",
+  "cases": [
+    {
+      "id": "columns:default-names",
+      "model": "soft_deletes",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha" }
+      ]
+    },
+    {
+      "id": "columns:custom-names-full-lifecycle",
+      "model": "custom_columns",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha" },
+        { "op": "auth", "user_id": 2 },
+        { "op": "update", "bar": "beta" },
+        { "op": "delete" },
+        { "op": "restore" }
+      ]
+    },
+    {
+      "id": "columns:all-null-disables-stamping",
+      "model": "null_columns",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha" },
+        { "op": "auth", "user_id": 2 },
+        { "op": "update", "bar": "beta" },
+        { "op": "delete" },
+        { "op": "restore" }
+      ]
+    },
+    {
+      "id": "columns:null-created-only",
+      "model": "null_created_only",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha" },
+        { "op": "auth", "user_id": 2 },
+        { "op": "update", "bar": "beta" },
+        { "op": "delete" },
+        { "op": "restore" }
+      ]
+    },
+    {
+      "id": "columns:null-updated-only",
+      "model": "null_updated_only",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha" },
+        { "op": "auth", "user_id": 2 },
+        { "op": "update", "bar": "beta" },
+        { "op": "delete" },
+        { "op": "restore" }
+      ]
+    },
+    {
+      "id": "columns:null-deleted-only",
+      "model": "null_deleted_only",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha" },
+        { "op": "auth", "user_id": 2 },
+        { "op": "update", "bar": "beta" },
+        { "op": "delete" },
+        { "op": "restore" }
+      ]
+    },
+    {
+      "id": "resolver:default-auth-id",
+      "model": "soft_deletes",
+      "steps": [
+        { "op": "auth", "user_id": 2 },
+        { "op": "create", "bar": "alpha" }
+      ]
+    },
+    {
+      "id": "resolver:custom-int-overrides-auth",
+      "model": "soft_deletes",
+      "steps": [
+        { "op": "resolver", "mode": "value", "value": 3 },
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha" },
+        { "op": "update", "bar": "beta" },
+        { "op": "delete" }
+      ]
+    },
+    {
+      "id": "resolver:custom-string-uuid",
+      "model": "uuid_soft_deletes",
+      "steps": [
+        { "op": "resolver", "mode": "value", "value": "01900000-0000-7000-8000-000000000001" },
+        { "op": "create", "bar": "alpha" },
+        { "op": "resolver", "mode": "value", "value": "01900000-0000-7000-8000-000000000002" },
+        { "op": "update", "bar": "beta" },
+        { "op": "resolver", "mode": "value", "value": "01900000-0000-7000-8000-000000000003" },
+        { "op": "delete" },
+        { "op": "restore" }
+      ]
+    },
+    {
+      "id": "resolver:custom-returns-null-overrides-auth",
+      "model": "soft_deletes",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha" },
+        { "op": "resolver", "mode": "return_null" },
+        { "op": "update", "bar": "beta" },
+        { "op": "delete" }
+      ]
+    }
+  ]
+}

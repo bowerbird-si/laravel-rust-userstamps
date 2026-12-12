@@ -1,0 +1,24 @@
+[package]
+name = "laravel-rust-userstamps-core"
+description = "Rust port of wildside/userstamps: framework-free stamping rules for created_by, updated_by and deleted_by model columns. Community package, not affiliated with Laravel."
+documentation = "https://docs.rs/laravel-rust-userstamps-core"
+readme = "README.md"
+keywords = ["laravel", "userstamps", "wildside", "eloquent", "audit"]
+categories = ["database", "web-programming"]
+include = ["src/**", "README.md", "LICENSE", "NOTICE", "Cargo.toml"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true

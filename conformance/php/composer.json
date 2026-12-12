@@ -4,7 +4,11 @@
     "type": "project",
     "license": "MIT",
     "require": {
-        "php": "^8.4",
+        "php": "^8.5",
+        "ext-pdo_sqlite": "*",
+        "illuminate/config": "^13.0",
+        "illuminate/database": "^13.0",
+        "illuminate/events": "^13.0",
         "wildside/userstamps": "4.0.0"
     },
     "config": {

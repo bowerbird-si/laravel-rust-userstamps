@@ -1,0 +1,123 @@
+{
+  "group": "query-scope",
+  "description": "Bulk query helpers updateWithUserstamps and deleteWithUserstamps from UserstampsScope.",
+  "cases": [
+    {
+      "id": "query:update-with-userstamps-authenticated",
+      "model": "standard",
+      "seed": [
+        { "auth": 1, "bar": "match" },
+        { "auth": 1, "bar": "other" }
+      ],
+      "action": {
+        "op": "update_with_userstamps",
+        "auth": 2,
+        "where_bar": "match",
+        "set_bar": "updated"
+      }
+    },
+    {
+      "id": "query:update-with-userstamps-unauthenticated",
+      "model": "standard",
+      "seed": [
+        { "auth": 1, "bar": "match" }
+      ],
+      "action": {
+        "op": "update_with_userstamps",
+        "auth": null,
+        "where_bar": "match",
+        "set_bar": "updated"
+      }
+    },
+    {
+      "id": "query:update-with-userstamps-custom-columns",
+      "model": "custom_columns",
+      "seed": [
+        { "auth": 1, "bar": "match" }
+      ],
+      "action": {
+        "op": "update_with_userstamps",
+        "auth": 2,
+        "where_bar": "match",
+        "set_bar": "updated"
+      }
+    },
+    {
+      "id": "query:update-with-userstamps-multiple-rows",
+      "model": "standard",
+      "seed": [
+        { "auth": 1, "bar": "batch" },
+        { "auth": 3, "bar": "batch" },
+        { "auth": 1, "bar": "keep" }
+      ],
+      "action": {
+        "op": "update_with_userstamps",
+        "auth": 2,
+        "where_bar": "batch",
+        "set_bar": "done"
+      }
+    },
+    {
+      "id": "query:delete-with-userstamps-soft-deletes",
+      "model": "soft_deletes",
+      "seed": [
+        { "auth": 1, "bar": "match" },
+        { "auth": 1, "bar": "keep" }
+      ],
+      "action": {
+        "op": "delete_with_userstamps",
+        "auth": 2,
+        "where_bar": "match"
+      }
+    },
+    {
+      "id": "query:delete-with-userstamps-preserves-updated-by",
+      "model": "soft_deletes",
+      "seed": [
+        { "auth": 1, "bar": "match" }
+      ],
+      "action": {
+        "op": "delete_with_userstamps",
+        "auth": 2,
+        "where_bar": "match"
+      }
+    },
+    {
+      "id": "query:delete-with-userstamps-unauthenticated",
+      "model": "soft_deletes",
+      "seed": [
+        { "auth": 1, "bar": "match" }
+      ],
+      "action": {
+        "op": "delete_with_userstamps",
+        "auth": null,
+        "where_bar": "match"
+      }
+    },
+    {
+      "id": "query:delete-with-userstamps-custom-columns",
+      "model": "custom_columns",
+      "seed": [
+        { "auth": 1, "bar": "match" }
+      ],
+      "action": {
+        "op": "delete_with_userstamps",
+        "auth": 2,
+        "where_bar": "match"
+      }
+    },
+    {
+      "id": "query:delete-with-userstamps-with-resolver",
+      "model": "soft_deletes",
+      "seed": [
+        { "auth": 1, "bar": "match" }
+      ],
+      "action": {
+        "op": "delete_with_userstamps",
+        "auth": 1,
+        "resolver": 3,
+        "where_bar": "match"
+      }
+    }
+  ]
+}

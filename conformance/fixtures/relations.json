@@ -1,0 +1,258 @@
+{
+    "generated_by": {
+        "generator": "conformance/php/generate.php",
+        "php": "8.5.12",
+        "packages": {
+            "brick/math": "1.0.0",
+            "carbonphp/carbon-doctrine-types": "3.2.1",
+            "doctrine/inflector": "2.1.1",
+            "illuminate/bus": "v13.46.0",
+            "illuminate/collections": "v13.46.0",
+            "illuminate/conditionable": "v13.46.0",
+            "illuminate/config": "v13.46.0",
+            "illuminate/container": "v13.46.0",
+            "illuminate/contracts": "v13.46.0",
+            "illuminate/database": "v13.46.0",
+            "illuminate/events": "v13.46.0",
+            "illuminate/macroable": "v13.46.0",
+            "illuminate/pipeline": "v13.46.0",
+            "illuminate/reflection": "v13.46.0",
+            "illuminate/support": "v13.46.0",
+            "laravel/serializable-closure": "v2.2.0",
+            "nesbot/carbon": "3.15.2",
+            "psr/clock": "1.0.0",
+            "psr/container": "2.0.2",
+            "psr/simple-cache": "3.0.0",
+            "symfony/clock": "v8.2.0",
+            "symfony/polyfill-mbstring": "v1.44.1",
+            "symfony/polyfill-php84": "v1.43.0",
+            "symfony/polyfill-php85": "v1.44.0",
+            "symfony/polyfill-php86": "v1.44.1",
+            "symfony/polyfill-time": "v1.42.0",
+            "symfony/translation": "v8.2.1",
+            "symfony/translation-contracts": "v3.8.1",
+            "voku/portable-ascii": "2.1.1",
+            "wildside/userstamps": "4.0.0"
+        }
+    },
+    "group": "relations",
+    "cases": [
+        {
+            "id": "relations:creator-editor-same-user",
+            "in": {
+                "model": "soft_deletes",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": 1
+                    },
+                    {
+                        "op": "create",
+                        "bar": "alpha"
+                    }
+                ]
+            },
+            "out": {
+                "creator": {
+                    "id": 1,
+                    "name": "User One"
+                },
+                "editor": {
+                    "id": 1,
+                    "name": "User One"
+                },
+                "destroyer": null
+            }
+        },
+        {
+            "id": "relations:creator-editor-different-users",
+            "in": {
+                "model": "soft_deletes",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": 1
+                    },
+                    {
+                        "op": "create",
+                        "bar": "alpha"
+                    },
+                    {
+                        "op": "auth",
+                        "user_id": 2
+                    },
+                    {
+                        "op": "update",
+                        "bar": "beta"
+                    }
+                ]
+            },
+            "out": {
+                "creator": {
+                    "id": 1,
+                    "name": "User One"
+                },
+                "editor": {
+                    "id": 2,
+                    "name": "User Two"
+                },
+                "destroyer": null
+            }
+        },
+        {
+            "id": "relations:destroyer-after-soft-delete",
+            "in": {
+                "model": "soft_deletes",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": 1
+                    },
+                    {
+                        "op": "create",
+                        "bar": "alpha"
+                    },
+                    {
+                        "op": "auth",
+                        "user_id": 2
+                    },
+                    {
+                        "op": "update",
+                        "bar": "beta"
+                    },
+                    {
+                        "op": "auth",
+                        "user_id": 3
+                    },
+                    {
+                        "op": "delete"
+                    }
+                ]
+            },
+            "out": {
+                "creator": {
+                    "id": 1,
+                    "name": "User One"
+                },
+                "editor": {
+                    "id": 2,
+                    "name": "User Two"
+                },
+                "destroyer": {
+                    "id": 3,
+                    "name": "User Three"
+                }
+            }
+        },
+        {
+            "id": "relations:destroyer-cleared-on-restore",
+            "in": {
+                "model": "soft_deletes",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": 1
+                    },
+                    {
+                        "op": "create",
+                        "bar": "alpha"
+                    },
+                    {
+                        "op": "auth",
+                        "user_id": 2
+                    },
+                    {
+                        "op": "delete"
+                    },
+                    {
+                        "op": "auth",
+                        "user_id": 3
+                    },
+                    {
+                        "op": "restore"
+                    }
+                ]
+            },
+            "out": {
+                "creator": {
+                    "id": 1,
+                    "name": "User One"
+                },
+                "editor": {
+                    "id": 3,
+                    "name": "User Three"
+                },
+                "destroyer": null
+            }
+        },
+        {
+            "id": "relations:null-when-unauthenticated",
+            "in": {
+                "model": "soft_deletes",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": null
+                    },
+                    {
+                        "op": "create",
+                        "bar": "alpha"
+                    },
+                    {
+                        "op": "delete"
+                    }
+                ]
+            },
+            "out": {
+                "creator": null,
+                "editor": null,
+                "destroyer": null
+            }
+        },
+        {
+            "id": "relations:custom-columns",
+            "in": {
+                "model": "custom_columns",
+                "steps": [
+                    {
+                        "op": "auth",
+                        "user_id": 1
+                    },
+                    {
+                        "op": "create",
+                        "bar": "alpha"
+                    },
+                    {
+                        "op": "auth",
+                        "user_id": 2
+                    },
+                    {
+                        "op": "update",
+                        "bar": "beta"
+                    },
+                    {
+                        "op": "auth",
+                        "user_id": 3
+                    },
+                    {
+                        "op": "delete"
+                    }
+                ]
+            },
+            "out": {
+                "creator": {
+                    "id": 1,
+                    "name": "User One"
+                },
+                "editor": {
+                    "id": 2,
+                    "name": "User Two"
+                },
+                "destroyer": {
+                    "id": 3,
+                    "name": "User Three"
+                }
+            }
+        }
+    ]
+}

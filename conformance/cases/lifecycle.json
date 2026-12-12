@@ -1,0 +1,226 @@
+{
+  "group": "lifecycle",
+  "description": "Model lifecycle stamping across create, update, soft delete, restore, force delete, hard delete, and stop/start userstamping.",
+  "cases": [
+    {
+      "id": "lifecycle:create-authenticated",
+      "model": "standard",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha" }
+      ]
+    },
+    {
+      "id": "lifecycle:create-guest",
+      "model": "standard",
+      "steps": [
+        { "op": "auth", "user_id": null },
+        { "op": "create", "bar": "alpha" }
+      ]
+    },
+    {
+      "id": "lifecycle:create-preserves-explicit-both",
+      "model": "standard",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha", "explicit": { "created_by": 2, "updated_by": 3 } }
+      ]
+    },
+    {
+      "id": "lifecycle:create-preserves-explicit-created-only",
+      "model": "standard",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha", "explicit": { "created_by": 2 } }
+      ]
+    },
+    {
+      "id": "lifecycle:create-preserves-explicit-updated-only",
+      "model": "standard",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha", "explicit": { "updated_by": 3 } }
+      ]
+    },
+    {
+      "id": "lifecycle:update-authenticated",
+      "model": "standard",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha" },
+        { "op": "auth", "user_id": 2 },
+        { "op": "update", "bar": "beta" }
+      ]
+    },
+    {
+      "id": "lifecycle:update-guest-preserves-updated-by",
+      "model": "standard",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha" },
+        { "op": "auth", "user_id": null },
+        { "op": "update", "bar": "beta" }
+      ]
+    },
+    {
+      "id": "lifecycle:update-noop-unchanged-attributes",
+      "model": "standard",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha" },
+        { "op": "auth", "user_id": 2 },
+        { "op": "update", "bar": "alpha" }
+      ]
+    },
+    {
+      "id": "lifecycle:soft-delete-authenticated",
+      "model": "soft_deletes",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha" },
+        { "op": "delete" }
+      ]
+    },
+    {
+      "id": "lifecycle:soft-delete-guest",
+      "model": "soft_deletes",
+      "steps": [
+        { "op": "auth", "user_id": null },
+        { "op": "create", "bar": "alpha" },
+        { "op": "delete" }
+      ]
+    },
+    {
+      "id": "lifecycle:soft-delete-preserves-updated-by",
+      "model": "soft_deletes",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha" },
+        { "op": "auth", "user_id": 2 },
+        { "op": "delete" }
+      ]
+    },
+    {
+      "id": "lifecycle:soft-delete-preserves-explicit-deleted-by",
+      "model": "soft_deletes",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha" },
+        { "op": "auth", "user_id": 2 },
+        { "op": "delete", "explicit_deleted_by": 3 }
+      ]
+    },
+    {
+      "id": "lifecycle:restore-same-user",
+      "model": "soft_deletes",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha" },
+        { "op": "delete" },
+        { "op": "restore" }
+      ]
+    },
+    {
+      "id": "lifecycle:restore-different-user",
+      "model": "soft_deletes",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha" },
+        { "op": "auth", "user_id": 2 },
+        { "op": "delete" },
+        { "op": "auth", "user_id": 3 },
+        { "op": "restore" }
+      ]
+    },
+    {
+      "id": "lifecycle:restore-guest",
+      "model": "soft_deletes",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha" },
+        { "op": "auth", "user_id": 2 },
+        { "op": "delete" },
+        { "op": "auth", "user_id": null },
+        { "op": "restore" }
+      ]
+    },
+    {
+      "id": "lifecycle:restore-when-stopped",
+      "model": "soft_deletes",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha" },
+        { "op": "auth", "user_id": 2 },
+        { "op": "delete" },
+        { "op": "stop_userstamping" },
+        { "op": "auth", "user_id": 3 },
+        { "op": "restore" }
+      ]
+    },
+    {
+      "id": "lifecycle:force-delete-authenticated",
+      "model": "soft_deletes",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha" },
+        { "op": "auth", "user_id": 2 },
+        { "op": "force_delete" }
+      ]
+    },
+    {
+      "id": "lifecycle:force-delete-after-soft-delete",
+      "model": "soft_deletes",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha" },
+        { "op": "auth", "user_id": 2 },
+        { "op": "delete" },
+        { "op": "auth", "user_id": 3 },
+        { "op": "force_delete" }
+      ]
+    },
+    {
+      "id": "lifecycle:hard-delete-standard-model",
+      "model": "standard",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha" },
+        { "op": "auth", "user_id": 2 },
+        { "op": "delete" }
+      ]
+    },
+    {
+      "id": "lifecycle:stop-userstamping-update-and-delete",
+      "model": "soft_deletes",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha" },
+        { "op": "stop_userstamping" },
+        { "op": "auth", "user_id": 2 },
+        { "op": "update", "bar": "beta" },
+        { "op": "delete" }
+      ]
+    },
+    {
+      "id": "lifecycle:stop-then-start-userstamping",
+      "model": "soft_deletes",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create", "bar": "alpha" },
+        { "op": "stop_userstamping" },
+        { "op": "start_userstamping" },
+        { "op": "auth", "user_id": 2 },
+        { "op": "update", "bar": "beta" },
+        { "op": "delete" }
+      ]
+    },
+    {
+      "id": "lifecycle:stop-before-create",
+      "model": "soft_deletes",
+      "steps": [
+        { "op": "auth", "user_id": 1 },
+        { "op": "create_stopped", "bar": "alpha" }
+      ]
+    }
+  ]
+}

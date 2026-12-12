@@ -5,37 +5,338 @@ schema = 1
 [upstream]
 package = "wildside/userstamps"
 version = "4.0.0"
-commit = "c8481e12b07d5fefa833521153ba9517521de016"     # the full commit SHA of that release
+commit = "c8481e12b07d5fefa833521153ba9517521de016"
 license = "MIT"
 url = "https://github.com/mattiverse/Laravel-Userstamps"
 
 [environment]
 # The normative PHP environment, pinned by digest. Fixtures generated elsewhere are not committed.
-image = "dunglas/frankenphp:1.13.1-php8.4-bookworm@sha256:433c1d21d37e256069cd65fbb475cc0d2f75240e49a20584712bbe155b033814"
-php = "8.4"
+image = "dunglas/frankenphp:1.13.1-php8.5-bookworm@sha256:0e36938ef0ec00d872c1cbadecf3fdcea15e445b9d86e0f2fc8ab07ed17686de"
+php = "8.5"
 
 [environment.packages]
+"illuminate/config" = "v13.46.0"
+"illuminate/database" = "v13.46.0"
+"illuminate/events" = "v13.46.0"
+"illuminate/support" = "v13.46.0"
 "wildside/userstamps" = "4.0.0"
 
 [regenerate]
-setup = "install-php-extensions @composer >/dev/null"
+setup = "install-php-extensions @composer pdo_sqlite mbstring >/dev/null"
 command = "conformance/generate.sh"
 outputs = ["conformance/fixtures"]
 
 [fixtures]
-count = 0
+count = 55
 source = "self"
 
 [parity]
 level = "partial"
 verified = 2026-12-12
 
-# One row per upstream ability, all `planned` at first. Mark at least one row core = true.
-# A covered ability names specific tests or cases, for example:
-# tests = ["tests/limit.rs::multibyte_ellipsis", "conformance/cases/str.json#limit-multibyte"]
-# See the php-parity skill.
+# ---------------------------------------------------------------------------
+# Model lifecycle stamping
+# ---------------------------------------------------------------------------
+
 [[ability]]
-id = "example"
-upstream = "Replace with the first ability of wildside/userstamps"
+id = "stamping.create_sets_created_and_updated_by"
+upstream = "Creating::handle($model) sets created_by and updated_by when user is authenticated"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::lifecycle_fixtures_match_php",
+  "conformance/fixtures/lifecycle.json#lifecycle:create-authenticated",
+]
+
+[[ability]]
+id = "stamping.create_unauthenticated_leaves_null"
+upstream = "Creating::handle($model) leaves created_by and updated_by null when unauthenticated"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::lifecycle_fixtures_match_php",
+  "conformance/fixtures/lifecycle.json#lifecycle:create-guest",
+]
+
+[[ability]]
+id = "stamping.create_preserves_explicit_values"
+upstream = "Creating::handle($model) preserves pre-populated non-null created_by and updated_by"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::lifecycle_fixtures_match_php",
+  "conformance/fixtures/lifecycle.json#lifecycle:create-preserves-explicit-both",
+  "conformance/fixtures/lifecycle.json#lifecycle:create-preserves-explicit-created-only",
+  "conformance/fixtures/lifecycle.json#lifecycle:create-preserves-explicit-updated-only",
+]
+
+[[ability]]
+id = "stamping.update_sets_updated_by_preserves_created_by"
+upstream = "Updating::handle($model) updates updated_by without changing created_by"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::lifecycle_fixtures_match_php",
+  "conformance/fixtures/lifecycle.json#lifecycle:update-authenticated",
+  "conformance/fixtures/lifecycle.json#lifecycle:update-noop-unchanged-attributes",
+]
+
+[[ability]]
+id = "stamping.update_unauthenticated_preserves_updated_by"
+upstream = "Updating::handle($model) leaves updated_by unchanged when no user is authenticated"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::lifecycle_fixtures_match_php",
+  "conformance/fixtures/lifecycle.json#lifecycle:update-guest-preserves-updated-by",
+]
+
+[[ability]]
+id = "stamping.soft_delete_sets_deleted_by"
+upstream = "Deleting::handle($model) sets deleted_by on soft delete when user is authenticated"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::lifecycle_fixtures_match_php",
+  "conformance/fixtures/lifecycle.json#lifecycle:soft-delete-authenticated",
+]
+
+[[ability]]
+id = "stamping.soft_delete_unauthenticated_leaves_deleted_by_null"
+upstream = "Deleting::handle($model) leaves deleted_by null on soft delete when unauthenticated"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::lifecycle_fixtures_match_php",
+  "conformance/fixtures/lifecycle.json#lifecycle:soft-delete-guest",
+]
+
+[[ability]]
+id = "stamping.soft_delete_preserves_updated_by"
+upstream = "Deleting::handle($model) saves deleted_by without firing update listeners"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::lifecycle_fixtures_match_php",
+  "conformance/fixtures/lifecycle.json#lifecycle:soft-delete-preserves-updated-by",
+]
+
+[[ability]]
+id = "stamping.soft_delete_preserves_explicit_deleted_by"
+upstream = "Deleting::handle($model) preserves pre-populated non-null deleted_by"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::lifecycle_fixtures_match_php",
+  "conformance/fixtures/lifecycle.json#lifecycle:soft-delete-preserves-explicit-deleted-by",
+]
+
+[[ability]]
+id = "stamping.restore_clears_deleted_by"
+upstream = "Restoring::handle($model) clears deleted_by on restore and saves"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::lifecycle_fixtures_match_php",
+  "conformance/fixtures/lifecycle.json#lifecycle:restore-same-user",
+  "conformance/fixtures/lifecycle.json#lifecycle:restore-different-user",
+  "conformance/fixtures/lifecycle.json#lifecycle:restore-guest",
+  "conformance/fixtures/lifecycle.json#lifecycle:restore-when-stopped",
+]
+
+[[ability]]
+id = "stamping.force_delete"
+upstream = "Deleting::handle($model) during Model::forceDelete()"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::lifecycle_fixtures_match_php",
+  "conformance/fixtures/lifecycle.json#lifecycle:force-delete-authenticated",
+  "conformance/fixtures/lifecycle.json#lifecycle:force-delete-after-soft-delete",
+]
+
+# ---------------------------------------------------------------------------
+# Column configuration
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "columns.default_names"
+upstream = "getCreatedByColumn(), getUpdatedByColumn(), getDeletedByColumn() defaults"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::columns_and_resolver_fixtures_match_php",
+  "conformance/fixtures/columns-and-resolver.json#columns:default-names",
+]
+
+[[ability]]
+id = "columns.custom_names"
+upstream = "CREATED_BY, UPDATED_BY, DELETED_BY custom column name constants"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::columns_and_resolver_fixtures_match_php",
+  "conformance/fixtures/columns-and-resolver.json#columns:custom-names-full-lifecycle",
+]
+
+[[ability]]
+id = "columns.null_disables_stamping"
+upstream = "CREATED_BY, UPDATED_BY, DELETED_BY set to null disable stamping"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::columns_and_resolver_fixtures_match_php",
+  "conformance/fixtures/columns-and-resolver.json#columns:all-null-disables-stamping",
+  "conformance/fixtures/columns-and-resolver.json#columns:null-created-only",
+  "conformance/fixtures/columns-and-resolver.json#columns:null-updated-only",
+  "conformance/fixtures/columns-and-resolver.json#columns:null-deleted-only",
+]
+
+# ---------------------------------------------------------------------------
+# Stamping control and soft-delete detection
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "control.stop_and_start_userstamping"
+upstream = "stopUserstamping(), startUserstamping(), isUserstamping()"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::lifecycle_fixtures_match_php",
+  "conformance/fixtures/lifecycle.json#lifecycle:stop-userstamping-update-and-delete",
+  "conformance/fixtures/lifecycle.json#lifecycle:stop-then-start-userstamping",
+  "conformance/fixtures/lifecycle.json#lifecycle:stop-before-create",
+]
+
+[[ability]]
+id = "control.using_soft_deletes"
+upstream = "Userstamps::usingSoftDeletes()"
+status = "covered"
+core = false
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::lifecycle_fixtures_match_php",
+  "conformance/fixtures/lifecycle.json#lifecycle:hard-delete-standard-model",
+]
+
+# ---------------------------------------------------------------------------
+# User ID resolver
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "resolver.default_auth_id"
+upstream = "Userstamps::getUserId() defaulting to Auth::id()"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::columns_and_resolver_fixtures_match_php",
+  "conformance/fixtures/columns-and-resolver.json#resolver:default-auth-id",
+]
+
+[[ability]]
+id = "resolver.custom_resolve_using"
+upstream = "Userstamps::resolveUsing(callable $callback)"
+status = "covered"
+core = true
+tests = [
+  "crates/laravel-rust-userstamps-core/tests/conformance.rs::columns_and_resolver_fixtures_match_php",
+  "conformance/fixtures/columns-and-resolver.json#resolver:custom-int-overrides-auth",
+  "conformance/fixtures/columns-and-resolver.json#resolver:custom-string-uuid",
+  "conformance/fixtures/columns-and-resolver.json#resolver:custom-returns-null-overrides-auth",
+]
+
+# ---------------------------------------------------------------------------
+# Relationships (adapter)
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "relations.creator"
+upstream = "Userstamps::creator(): BelongsTo"
 status = "planned"
 core = true
+
+[[ability]]
+id = "relations.editor"
+upstream = "Userstamps::editor(): BelongsTo"
+status = "planned"
+core = true
+
+[[ability]]
+id = "relations.destroyer"
+upstream = "Userstamps::destroyer(): BelongsTo"
+status = "planned"
+core = true
+
+[[ability]]
+id = "relations.user_class"
+upstream = "Userstamps::getUserClass() via config('auth.providers.users.model')"
+status = "diverged"
+core = false
+reason = "Laravel for Rust relationships are statically typed on the user model struct (`BelongsTo<Option<User>>` or generic `U: Model`) rather than resolved from a PHP class-name string in config."
+
+# ---------------------------------------------------------------------------
+# Bulk query helpers (adapter)
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "query.update_with_userstamps"
+upstream = "Builder::updateWithUserstamps($values)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "query.delete_with_userstamps"
+upstream = "Builder::deleteWithUserstamps()"
+status = "planned"
+core = true
+
+# ---------------------------------------------------------------------------
+# Schema Blueprint migration helpers (adapter)
+# ---------------------------------------------------------------------------
+
+[[ability]]
+id = "migration.userstamps"
+upstream = "Blueprint::userstamps()"
+status = "planned"
+core = true
+
+[[ability]]
+id = "migration.userstamp_soft_deletes"
+upstream = "Blueprint::userstampSoftDeletes()"
+status = "planned"
+core = true
+
+[[ability]]
+id = "migration.drop_userstamps"
+upstream = "Blueprint::dropUserstamps()"
+status = "planned"
+core = false
+
+[[ability]]
+id = "migration.drop_userstamp_soft_deletes"
+upstream = "Blueprint::dropUserstampSoftDeletes()"
+status = "planned"
+core = false
+
+[[ability]]
+id = "migration.userstamps_uuid"
+upstream = "Blueprint::userstampsUuid()"
+status = "planned"
+core = false
+
+[[ability]]
+id = "migration.userstamps_uuid_soft_deletes"
+upstream = "Blueprint::userstampsUuidSoftDeletes()"
+status = "planned"
+core = false
+
+[[ability]]
+id = "migration.drop_userstamps_uuid"
+upstream = "Blueprint::dropUserstampsUuid()"
+status = "planned"
+core = false
+
+[[ability]]
+id = "migration.drop_userstamps_uuid_soft_deletes"
+upstream = "Blueprint::dropUserstampsUuidSoftDeletes()"
+status = "planned"
+core = false

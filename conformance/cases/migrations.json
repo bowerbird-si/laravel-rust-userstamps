@@ -1,0 +1,46 @@
+{
+  "group": "migrations",
+  "description": "All 8 Blueprint schema macros registered by UserstampsServiceProvider.",
+  "cases": [
+    {
+      "id": "migration:userstamps",
+      "create": ["id", "userstamps"],
+      "alter": []
+    },
+    {
+      "id": "migration:userstamp-soft-deletes",
+      "create": ["id", "userstampSoftDeletes"],
+      "alter": []
+    },
+    {
+      "id": "migration:drop-userstamps",
+      "create": ["id", "userstamps"],
+      "alter": ["dropUserstamps"]
+    },
+    {
+      "id": "migration:drop-userstamp-soft-deletes",
+      "create": ["id", "userstampSoftDeletes"],
+      "alter": ["dropUserstampSoftDeletes"]
+    },
+    {
+      "id": "migration:userstamps-uuid",
+      "create": ["uuid_id", "userstampsUuid"],
+      "alter": []
+    },
+    {
+      "id": "migration:userstamps-uuid-soft-deletes",
+      "create": ["id", "userstampsUuidSoftDeletes"],
+      "alter": []
+    },
+    {
+      "id": "migration:drop-userstamps-uuid",
+      "create": ["id", "userstampsUuid"],
+      "alter": ["dropUserstampsUuid"]
+    },
+    {
+      "id": "migration:drop-userstamps-uuid-soft-deletes",
+      "create": ["id", "userstampsUuidSoftDeletes"],
+      "alter": ["dropUserstampsUuidSoftDeletes"]
+    }
+  ]
+}
