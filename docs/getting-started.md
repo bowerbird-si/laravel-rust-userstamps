@@ -13,21 +13,21 @@ Add `laravel-rust-userstamps` to your `Cargo.toml`. Because Laravel for Rust 0.3
 
 ```toml
 [dependencies]
-laravel-rust-userstamps = { git = "https://github.com/bowerbird-si/laravel-rust-userstamps" }
+laravel-rust-userstamps = "0.1"
 ```
 
 For SQLite or MySQL, turn off default features and pick your driver feature:
 
 ```toml
 [dependencies]
-laravel-rust-userstamps = { git = "https://github.com/bowerbird-si/laravel-rust-userstamps", default-features = false, features = ["sqlite"] }
+laravel-rust-userstamps = { version = "0.1", default-features = false, features = ["sqlite"] }
 ```
 
 To use the stamping rules without Laravel for Rust, depend on the framework-free core crate:
 
 ```toml
 [dependencies]
-laravel-rust-userstamps-core = { git = "https://github.com/bowerbird-si/laravel-rust-userstamps" }
+laravel-rust-userstamps-core = "0.1"
 ```
 
 ## Add columns in a migration

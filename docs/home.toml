@@ -1,6 +1,6 @@
 tagline = "Rust port of wildside/userstamps: maintain created_by, updated_by and deleted_by columns on Laravel for Rust models"
 lead = "Automatically populate created_by and updated_by on model writes, stamp deleted_by on soft delete without altering updated_by, and clear deleted_by on restore. Includes Blueprint migration helpers, BelongsTo relations, HTTP middleware, container-scoped custom resolvers, and a zero-dependency core crate verified against 60 fixtures from wildside/userstamps 4.0.0."
-install = "laravel-rust-userstamps = { git = \"https://github.com/bowerbird-si/laravel-rust-userstamps\" }"
+install = "laravel-rust-userstamps = \"0.1\""
 
 [[feature]]
 title = "Automatic lifecycle stamping"

@@ -1,7 +1,7 @@
 # laravel-rust-userstamps
 
 <!-- kit:badges -->
-[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-rust-userstamps/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-rust-userstamps/actions/workflows/ci.yml) [![status: pre-release](https://img.shields.io/badge/status-pre--release-orange?style=flat)](#status-and-licence) [![docs](https://img.shields.io/badge/docs-guide-blue?style=flat&logo=readthedocs)](https://github.com/bowerbird-si/laravel-rust-userstamps/blob/main/docs/index.md) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%2060%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![MSRV 1.99](https://img.shields.io/badge/MSRV-1.99-blue?style=flat&logo=rust)](#compatibility) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue?style=flat)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-rust-userstamps/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-rust-userstamps/actions/workflows/ci.yml) [![status: alpha](https://img.shields.io/badge/status-alpha-orange?style=flat)](#status-and-licence) [![crates.io](https://img.shields.io/crates/v/laravel-rust-userstamps?style=flat&logo=rust&label=crates.io)](https://crates.io/crates/laravel-rust-userstamps) [![docs.rs](https://img.shields.io/docsrs/laravel-rust-userstamps?style=flat&logo=docsdotrs&label=docs.rs)](https://docs.rs/laravel-rust-userstamps) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%2060%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![MSRV 1.99](https://img.shields.io/badge/MSRV-1.99-blue?style=flat&logo=rust)](#compatibility) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue?style=flat)](LICENSE)
 <!-- /kit:badges -->
 
 Rust port of [`wildside/userstamps`](https://github.com/mattiverse/Laravel-Userstamps): automatically maintain `created_by`, `updated_by`, and `deleted_by` columns on Laravel for Rust 0.3 models.
@@ -13,7 +13,7 @@ It reproduces the behaviour of `wildside/userstamps` 4.0.0 on Laravel for Rust (
 ```toml
 [dependencies]
 laravel-rust = { version = "0.3", default-features = false, features = ["database-sqlite"] }
-laravel-rust-userstamps = { git = "https://github.com/bowerbird-si/laravel-rust-userstamps", default-features = false, features = ["sqlite"] }
+laravel-rust-userstamps = { version = "0.1", default-features = false, features = ["sqlite"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tempfile = "3"
 ```
@@ -152,18 +152,18 @@ Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/larav
 ```toml
 [dependencies]
 # PostgreSQL (default)
-laravel-rust-userstamps = { git = "https://github.com/bowerbird-si/laravel-rust-userstamps" }
+laravel-rust-userstamps = "0.1"
 
 # SQLite or MySQL
-# laravel-rust-userstamps = { git = "https://github.com/bowerbird-si/laravel-rust-userstamps", default-features = false, features = ["sqlite"] }
-# laravel-rust-userstamps = { git = "https://github.com/bowerbird-si/laravel-rust-userstamps", default-features = false, features = ["mysql"] }
+# laravel-rust-userstamps = { version = "0.1", default-features = false, features = ["sqlite"] }
+# laravel-rust-userstamps = { version = "0.1", default-features = false, features = ["mysql"] }
 ```
 
 For the framework-free stamping rules alone (zero runtime dependencies):
 
 ```toml
 [dependencies]
-laravel-rust-userstamps-core = { git = "https://github.com/bowerbird-si/laravel-rust-userstamps" }
+laravel-rust-userstamps-core = "0.1"
 ```
 
 See the [guide](docs/index.md) for migrations, HTTP middleware (`UserstampsMiddleware`), live `Auth<U>` scopes, custom resolvers (`UserstampsServiceProvider::resolve_using`), soft deletes, and bulk query helpers.
