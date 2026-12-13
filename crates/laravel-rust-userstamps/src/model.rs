@@ -836,9 +836,12 @@ impl<M: HasUserstamps> UserstampsQueryExt<M> for Builder<M> {
                                     .select_column(qualified_key.clone())
                                     .select([qualified_key.clone().alias("userstamps_key")]);
                                 let compiled_inner = inner.to_sql()?;
-                                if let Some(inner_no_lock) = strip_trailing_lock_clause(compiled_inner.text())
-                                    .filter(|_| tx_matches_builder)
-                                {
+                                if let Some(inner_no_lock) = strip_trailing_lock_clause(compiled_inner.text()) {
+                                    if !tx_matches_builder {
+                                        return Err(laravel::Error::from(UnsupportedBulkDeleteQuery(
+                                            "cannot strip an inner row lock from a derived bulk-delete query on an unresolvable connection override",
+                                        )));
+                                    }
                                     // Strip any caller-attached lock from the inner derived table
                                     // (PostgreSQL rejects `DISTINCT ... FOR UPDATE` inside a
                                     // derived table) and lock only the outer base-table rows.
@@ -930,8 +933,8 @@ async fn sqlite_delete_returning_count<M: Model>(
     if bindings.is_empty() {
         return Ok(0);
     }
-    let table = quote_sqlite_ident(M::META.table)?;
-    let key_col = quote_sqlite_ident(M::META.key.name())?;
+    let table = quote_driver_table(db::Driver::Sqlite, M::META.table)?;
+    let key_col = quote_driver_ident(db::Driver::Sqlite, M::META.key.name())?;
     let placeholders = vec!["?"; bindings.len()].join(", ");
     let sql = format!("DELETE FROM {table} WHERE {key_col} IN ({placeholders}) RETURNING 1");
     let mut query = tx.query(db::AssertSqlSafe(sql));
@@ -940,11 +943,6 @@ async fn sqlite_delete_returning_count<M: Model>(
     }
     let rows = query.delete_returning_all().await?;
     Ok(u64::try_from(rows.len()).unwrap_or(u64::MAX))
-}
-
-fn quote_sqlite_ident(name: &str) -> laravel::Result<String> {
-    laravel_rust_userstamps_core::validate_column_name(name).map_err(core_err)?;
-    Ok(format!("\"{name}\""))
 }
 
 /// Resolves the database connection targeted by `builder` (including `.connection(...)` overrides)
@@ -1136,23 +1134,15 @@ fn sql_has_where_subquery(sql: &str, tokens: &[TopLevelSqlToken]) -> bool {
     false
 }
 
-/// Returns whether a SQL fragment contains any unquoted `?` or `$N` bind placeholder.
+/// Conservatively reports whether a SQL fragment might contain a `?` or `$N` bind placeholder.
+///
+/// Scans raw characters without trying to parse dialect-specific string escapes (such as MySQL
+/// `\'` or PostgreSQL dollar-quoting), failing closed toward keeping the clause intact in a
+/// derived subquery so stripping `GROUP BY` can never leave an unbound parameter behind.
 fn sql_fragment_has_placeholder(fragment: &str) -> bool {
     let mut chars = fragment.chars().peekable();
     while let Some(ch) = chars.next() {
         match ch {
-            '\'' | '"' | '`' => {
-                let quote = ch;
-                while let Some(next) = chars.next() {
-                    if next == quote {
-                        if chars.peek() == Some(&quote) {
-                            let _ = chars.next();
-                            continue;
-                        }
-                        break;
-                    }
-                }
-            }
             '?' => return true,
             '$' if chars.peek().is_some_and(char::is_ascii_digit) => return true,
             _ => {}
@@ -1186,13 +1176,23 @@ fn quote_driver_ident(driver: db::Driver, name: &str) -> laravel::Result<String>
     })
 }
 
+/// Quotes an unqualified (`events`) or schema-qualified (`audit.events`) model table name using
+/// `driver`'s identifier quoting rules.
+fn quote_driver_table(driver: db::Driver, table: &str) -> laravel::Result<String> {
+    let parts = table
+        .split('.')
+        .map(|segment| quote_driver_ident(driver, segment))
+        .collect::<laravel::Result<Vec<_>>>()?;
+    Ok(parts.join("."))
+}
+
 fn build_derived_subquery_lock_sql(
     driver: db::Driver,
     table: &str,
     key_col: &str,
     inner_sql: &str,
 ) -> laravel::Result<String> {
-    let q_table = quote_driver_ident(driver, table)?;
+    let q_table = quote_driver_table(driver, table)?;
     let q_key = quote_driver_ident(driver, key_col)?;
     let q_alias = quote_driver_ident(driver, "userstamps_key")?;
     let q_derived = quote_driver_ident(driver, "userstamps_keys")?;
@@ -1666,6 +1666,13 @@ mod bulk_delete_helper_tests {
             plan_locking_key_strategy(Driver::MySql, param_grouped_mysql, true),
             LockingKeyStrategy::DerivedSubquery
         );
+        // Backslash-escaped quotes in MySQL literals must not hide a following `?` placeholder.
+        let param_grouped_mysql_escaped =
+            r#"select `foos`.`id` from `foos` group by `id`, concat('it\'s', ?)"#;
+        assert_eq!(
+            plan_locking_key_strategy(Driver::MySql, param_grouped_mysql_escaped, true),
+            LockingKeyStrategy::DerivedSubquery
+        );
 
         let distinct_paginated =
             r#"select distinct "foos"."id" from "foos" order by "foos"."id" asc limit 1 offset 1"#;
@@ -1688,17 +1695,20 @@ mod bulk_delete_helper_tests {
             LockingKeyStrategy::DerivedSubquery
         );
 
-        let inner_locked_pg =
-            r#"select distinct "foos"."id" as "userstamps_key" from "foos" limit 1 for update"#;
+        let inner_locked_pg = r#"select distinct "audit"."events"."id" as "userstamps_key" from "audit"."events" limit 1 for update"#;
         let stripped = strip_trailing_lock_clause(inner_locked_pg).unwrap();
         assert_eq!(
             stripped,
-            r#"select distinct "foos"."id" as "userstamps_key" from "foos" limit 1"#
+            r#"select distinct "audit"."events"."id" as "userstamps_key" from "audit"."events" limit 1"#
         );
-        let derived_sql = build_derived_subquery_lock_sql(Driver::Postgres, "foos", "id", stripped).unwrap();
+        let derived_sql =
+            build_derived_subquery_lock_sql(Driver::Postgres, "audit.events", "id", stripped).unwrap();
         assert_eq!(
             derived_sql,
-            r#"select "id" from "foos" where "id" in (select "userstamps_key" from (select distinct "foos"."id" as "userstamps_key" from "foos" limit 1) as "userstamps_keys") for update"#
+            r#"select "id" from "audit"."events" where "id" in (select "userstamps_key" from (select distinct "audit"."events"."id" as "userstamps_key" from "audit"."events" limit 1) as "userstamps_keys") for update"#
         );
+        let derived_mysql =
+            build_derived_subquery_lock_sql(Driver::MySql, "audit.events", "id", stripped).unwrap();
+        assert!(derived_mysql.starts_with("select `id` from `audit`.`events` where `id` in ("));
     }
 }
