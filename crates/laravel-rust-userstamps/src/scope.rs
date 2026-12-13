@@ -144,6 +144,8 @@ fn lock_set<T>(mutex: &Mutex<HashSet<T>>) -> std::sync::MutexGuard<'_, HashSet<T
 }
 
 async fn init_context_slot() -> Arc<ContextSlot> {
+    #[cfg(test)]
+    tests::maybe_pause_init().await;
     Arc::new(ContextSlot::new())
 }
 
@@ -175,7 +177,11 @@ fn context_slot_sync() -> Option<Arc<ContextSlot>> {
     loop {
         match future.as_mut().poll(&mut cx) {
             Poll::Ready(slot) => return Some(slot),
-            Poll::Pending => thread::park(),
+            Poll::Pending => {
+                #[cfg(test)]
+                tests::record_pending_poll();
+                thread::park();
+            }
         }
     }
 }
@@ -530,12 +536,51 @@ impl Userstamps {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Barrier;
+    use std::sync::{
+        Mutex as StdMutex,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    };
+    use std::time::Duration;
 
     use laravel::Application;
     use laravel::model::model;
+    use tokio::sync::oneshot;
 
     use super::*;
+
+    struct InitGate {
+        entered: oneshot::Sender<()>,
+        release: oneshot::Receiver<()>,
+    }
+
+    static INIT_GATE: StdMutex<Option<InitGate>> = StdMutex::new(None);
+    static PENDING_POLLS: AtomicUsize = AtomicUsize::new(0);
+    static PENDING_TX: StdMutex<Option<mpsc::Sender<()>>> = StdMutex::new(None);
+
+    pub(super) async fn maybe_pause_init() {
+        let gate = INIT_GATE.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(gate) = gate {
+            let _ = gate.entered.send(());
+            let _ = gate.release.await;
+        }
+    }
+
+    pub(super) fn record_pending_poll() {
+        PENDING_POLLS.fetch_add(1, Ordering::SeqCst);
+        if let Some(tx) = PENDING_TX.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
+            let _ = tx.send(());
+        }
+    }
+
+    struct ClearHooks;
+
+    impl Drop for ClearHooks {
+        fn drop(&mut self) {
+            *INIT_GATE.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            *PENDING_TX.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        }
+    }
 
     #[model]
     struct Item {
@@ -544,41 +589,71 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn concurrent_first_use_applies_each_context_toggle() -> laravel::Result<()> {
+        let _clear = ClearHooks;
         let app = Application::configure().create();
-        Userstamps::without_userstamping(async {
-            for _ in 0..32 {
-                app.scope(async || {
-                    let context =
-                        Context::current().ok_or_else(|| std::io::Error::other("missing context"))?;
-                    let barrier = Arc::new(Barrier::new(4));
-                    let tasks: Vec<_> = (0..4)
-                        .map(|index| {
-                            let barrier = Arc::clone(&barrier);
-                            let key = index.to_string();
-                            tokio::spawn(context.clone().scope(async move {
-                                barrier.wait();
-                                Userstamps::stop_instance::<Item>("db", &key);
-                                barrier.wait();
-                                assert!(!Userstamps::is_instance_userstamping::<Item>("db", &key));
-                                Userstamps::start_instance::<Item>("db", &key);
-                                assert!(Userstamps::is_instance_userstamping::<Item>("db", &key));
-                            }))
-                        })
-                        .collect();
 
-                    for task in tasks {
-                        task.await.map_err(std::io::Error::other)?;
-                    }
-                    assert!(Userstamps::is_userstamping_for::<Item>());
+        Userstamps::without_userstamping(async {
+            app.scope(async || {
+                let context = Context::current().ok_or_else(|| std::io::Error::other("missing context"))?;
+
+                let (entered_tx, entered_rx) = oneshot::channel();
+                let (release_tx, release_rx) = oneshot::channel();
+                let (pending_tx, pending_rx) = mpsc::channel();
+                PENDING_POLLS.store(0, Ordering::SeqCst);
+                *PENDING_TX.lock().unwrap_or_else(PoisonError::into_inner) = Some(pending_tx);
+                *INIT_GATE.lock().unwrap_or_else(PoisonError::into_inner) = Some(InitGate {
+                    entered: entered_tx,
+                    release: release_rx,
+                });
+
+                // Drive first-use initialization and hold it in Pending until concurrent
+                // imperative toggles park on the in-flight memo.
+                let init_task = tokio::spawn(context.clone().scope(async move {
+                    let _ = context_slot_async().await;
+                }));
+                entered_rx
+                    .await
+                    .map_err(|_| std::io::Error::other("initializer did not start"))?;
+
+                let inst_ctx = context.clone();
+                let inst_stop = tokio::spawn(inst_ctx.scope(async move {
+                    Userstamps::stop_instance::<Item>("db", "0");
+                }));
+                let model_ctx = context.clone();
+                let model_stop = tokio::spawn(model_ctx.scope(async move {
                     Userstamps::stop_userstamping_for::<Item>();
-                    assert!(!Userstamps::is_userstamping_for::<Item>());
-                    Userstamps::start_userstamping_for::<Item>();
-                    assert!(Userstamps::is_userstamping_for::<Item>());
-                    Ok::<_, laravel::Error>(())
-                })
-                .await?;
+                }));
+
+                // Wait deterministically until both blocking toggles observe Poll::Pending.
+                for _ in 0..2 {
+                    pending_rx
+                        .recv_timeout(Duration::from_secs(5))
+                        .map_err(|_| std::io::Error::other("concurrent toggle did not observe Pending"))?;
+                }
+                assert!(PENDING_POLLS.load(Ordering::SeqCst) >= 2);
+
+                let _ = release_tx.send(());
+                init_task.await.map_err(std::io::Error::other)?;
+                inst_stop.await.map_err(std::io::Error::other)?;
+                model_stop.await.map_err(std::io::Error::other)?;
+
+                // Both toggles applied despite first-use Pending contention.
                 assert!(!Userstamps::is_userstamping_for::<Item>());
-            }
+                assert!(!Userstamps::is_instance_userstamping::<Item>("db", "0"));
+
+                // Re-enabling restores stamping inside app.scope, proving isolation from
+                // the outer context-free `without_userstamping` scope.
+                Userstamps::start_userstamping_for::<Item>();
+                assert!(Userstamps::is_userstamping_for::<Item>());
+                assert!(!Userstamps::is_instance_userstamping::<Item>("db", "0"));
+                Userstamps::start_instance::<Item>("db", "0");
+                assert!(Userstamps::is_instance_userstamping::<Item>("db", "0"));
+                Ok::<_, laravel::Error>(())
+            })
+            .await?;
+
+            // Outside app.scope, the outer context-free suppression still holds.
+            assert!(!Userstamps::is_userstamping_for::<Item>());
             Ok(())
         })
         .await

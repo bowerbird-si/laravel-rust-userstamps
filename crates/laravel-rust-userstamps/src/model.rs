@@ -404,8 +404,9 @@ pub trait UserstampsModelExt: HasUserstamps {
     /// Force-deletes the row with an explicit actor for its missing `deleted_by` stamp.
     ///
     /// Like [`Self::force_delete`], this writes a stamp only when userstamping and soft deletes
-    /// are enabled and the persisted stamp is null. Use this method for a per-delete override,
-    /// since the model's in-memory field can contain a historical value loaded from the database.
+    /// are enabled and the persisted stamp is null. Prefer this method over mutating `deleted_by`
+    /// in memory when supplying a per-delete override, especially on models that may carry a
+    /// historical `deleted_by` from an earlier unsuppressed or suppressed restore.
     ///
     /// # Errors
     /// Returns the same database and configuration errors as [`Self::force_delete`].
@@ -637,8 +638,15 @@ async fn force_delete_row<M: HasUserstamps>(
         && columns.deleted_by().is_some()
         && let Some(column) = M::deleted_by_column()
     {
+        // Preserve the 0.1.0 contract: an explicit `deleted_by` on a live (non-trashed) model
+        // acts as a per-delete override when the persisted stamp is null, while a trashed copy
+        // ignores its stale pre-restore in-memory `deleted_by` and resolves the current actor.
+        // Callers can always pass an unambiguous override via `force_delete_with_actor`.
         let actor = match explicit_actor {
             Some(actor) => Some(actor),
+            None if !model.is_trashed() && model.deleted_by_value().is_some() => {
+                model.deleted_by_value().cloned()
+            }
             None => Userstamps::get_user_id::<M::UserId>().await?,
         };
         actor.map(|id| (column.name(), id))
@@ -778,26 +786,24 @@ impl<M: HasUserstamps> UserstampsQueryExt<M> for Builder<M> {
         let deleted_stamp = plan_bulk_delete(&columns, active, resolved.as_ref());
 
         if !M::USES_SOFT_DELETES {
-            let conn = connection_for::<M>()?;
-            if deleted_stamp.is_none() && conn.driver() != db::Driver::Sqlite {
+            let Some((col_name, actor)) = deleted_stamp else {
                 return self.delete().await;
-            }
+            };
+            let conn = connection_for::<M>()?;
             return conn
                 .transaction(async |tx| {
-                    let Some((col_name, actor)) = deleted_stamp else {
-                        let deleted = self.delete().await?;
-                        return direct_delete_count(tx, deleted).await;
-                    };
-
-                    // Materialize the keys before the stamp UPDATE can change the filter's match.
+                    // Materialize (and on PostgreSQL/MySQL, lock) the matching keys before the
+                    // stamp UPDATE can change whether a row matches the original filter.
                     let key = M::META.key;
                     let qualified_key = col(format!("{}.{}", M::META.table, key.name()));
-                    let mut keys = self
+                    let mut select = self
                         .clone()
                         .select_column(qualified_key.clone())
-                        .use_write_connection()
-                        .pluck::<M::Key>(qualified_key)
-                        .await?;
+                        .use_write_connection();
+                    if tx.driver() != db::Driver::Sqlite {
+                        select = select.lock_for_update();
+                    }
+                    let mut keys = select.pluck::<M::Key>(qualified_key).await?;
                     let mut seen = HashSet::with_capacity(keys.len());
                     keys.retain(|key| seen.insert(key.clone()));
                     let mut deleted = 0;
@@ -806,11 +812,25 @@ impl<M: HasUserstamps> UserstampsQueryExt<M> for Builder<M> {
                         let mut target = laravel::model::__query::<M>();
                         target.on = self.on.clone();
                         let target = target.filter(key.is_in(batch.to_vec()));
+                        let before = if tx.driver() == db::Driver::Sqlite {
+                            Some(target.count().await?)
+                        } else {
+                            None
+                        };
                         target
                             .update_values(Values::new().set(col_name, Some(actor.clone())))
                             .await?;
                         let affected = target.delete().await?;
-                        deleted += direct_delete_count(tx, affected).await?;
+                        if let Some(before_count) = before {
+                            // Laravel 0.3 SQLite reports total_changes(), which includes trigger
+                            // writes; count remaining rows on the builder's own connection so
+                            // both trigger writes and BEFORE DELETE RAISE(IGNORE) skips are
+                            // accounted for accurately even if the builder overrides `.connection`.
+                            let after_count = target.count().await?;
+                            deleted += before_count.saturating_sub(after_count);
+                        } else {
+                            deleted += affected;
+                        }
                     }
                     Ok(deleted)
                 })
@@ -829,18 +849,6 @@ impl<M: HasUserstamps> UserstampsQueryExt<M> for Builder<M> {
 
         self.update_values(values).await
     }
-}
-
-async fn direct_delete_count(tx: &mut db::Transaction<'_>, reported: u64) -> laravel::Result<u64> {
-    if tx.driver() != db::Driver::Sqlite {
-        return Ok(reported);
-    }
-    // Laravel 0.3 uses total_changes(), which includes trigger writes. Read changes()
-    // immediately on the same connection to count only rows deleted by this statement.
-    tx.query("SELECT changes()")
-        .scalar::<u64>()
-        .await?
-        .ok_or_else(|| std::io::Error::other("SQLite changes() returned no row").into())
 }
 
 /// Implements [`laravel::model::Hooks`] for a [`HasUserstamps`] model by delegating `creating`,

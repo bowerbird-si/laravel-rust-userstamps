@@ -2015,35 +2015,30 @@ async fn stale_soft_delete_and_restore_do_not_overwrite_stamps() {
                     .unwrap();
                 assert_eq!(audit2.deleted_by, Some(2));
 
-                // A live copy may hold a historical deleted_by if the row was restored
-                // with stamping suppressed. Clearing the DB field must not turn it into
-                // an explicit override when that copy is force-deleted.
-                let historical = create!(SoftDeletesFoo {
-                    bar: "historical-live",
-                    deleted_by: 2_i64
+                // Preserve 0.1.0 contract: explicit `deleted_by` on a live (non-trashed) model
+                // takes precedence over the scope actor when persisted `deleted_by` is NULL.
+                let mut explicit_in_mem = create!(SoftDeletesFoo {
+                    bar: "explicit-live-in-mem",
                 })
                 .await
                 .unwrap();
-                let mut stale = SoftDeletesFoo::find_or_fail(historical.id).await.unwrap();
-                assert!(!stale.is_trashed());
-                assert_eq!(stale.deleted_by, Some(2));
-                db::table("foos")
-                    .filter(col("id").eq(stale.id))
-                    .update(values! { deleted_by: None::<i64> })
-                    .await
-                    .unwrap();
-
-                assert!(Userstamps::acting_as(3_i64, stale.force_delete()).await.unwrap());
-                assert_eq!(stale.deleted_by, Some(3));
+                explicit_in_mem.deleted_by = Some(3);
+                assert!(
+                    Userstamps::acting_as(2_i64, explicit_in_mem.force_delete())
+                        .await
+                        .unwrap()
+                );
+                assert_eq!(explicit_in_mem.deleted_by, Some(3));
                 let audit = db::table("delete_audit")
-                    .filter(col("row_id").eq(stale.id))
+                    .filter(col("row_id").eq(explicit_in_mem.id))
                     .first::<DeleteAuditRow>()
                     .await
                     .unwrap()
                     .unwrap();
                 assert_eq!(audit.deleted_by, Some(3));
 
-                // Explicit per-delete actor takes precedence over the scope actor.
+                // Explicit per-delete actor via `force_delete_with_actor` also takes precedence
+                // over the scope actor when persisted `deleted_by` is NULL.
                 let mut explicit_live = create!(SoftDeletesFoo { bar: "explicit-fd" }).await.unwrap();
                 assert!(
                     Userstamps::acting_as(2_i64, explicit_live.force_delete_with_actor(3))
