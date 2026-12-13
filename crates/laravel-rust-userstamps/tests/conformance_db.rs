@@ -2019,6 +2019,32 @@ async fn sqlite_bulk_hard_delete_counts_only_rows_actually_deleted() {
                 assert!(StandardWithDeletedByFoo::find(p1.id).await.unwrap().is_some());
                 assert!(StandardWithDeletedByFoo::find(p2.id).await.unwrap().is_none());
                 assert!(StandardWithDeletedByFoo::find(p3.id).await.unwrap().is_some());
+
+                // A `WHERE ... IN (subquery)` filter combined with `GROUP BY ... HAVING` triggers
+                // Laravel's wrapping rule; it must stamp `deleted_by` instead of executing an
+                // unstamped delete.
+                let sub_ids = StandardWithDeletedByFoo::query()
+                    .filter(StandardWithDeletedByFoo::id.eq(p3.id))
+                    .select_column(StandardWithDeletedByFoo::id);
+                let having_sub_count = Userstamps::acting_as(
+                    8_i64,
+                    StandardWithDeletedByFoo::query()
+                        .filter(StandardWithDeletedByFoo::id.is_in(sub_ids))
+                        .group_by([StandardWithDeletedByFoo::id])
+                        .having(db::col("id").gt(0_i64))
+                        .delete_with_userstamps(),
+                )
+                .await
+                .unwrap();
+                assert_eq!(having_sub_count, 1);
+                assert!(StandardWithDeletedByFoo::find(p3.id).await.unwrap().is_none());
+                let p3_audit = db::table("delete_audit")
+                    .filter(db::col("row_id").eq(p3.id))
+                    .first::<DeleteAuditRow>()
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(p3_audit.deleted_by, Some(8));
             })
             .await;
         })

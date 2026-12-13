@@ -790,10 +790,10 @@ impl<M: HasUserstamps> UserstampsQueryExt<M> for Builder<M> {
                 return self.delete().await;
             };
             let compiled = self.to_sql()?;
-            if rejects_in_model_delete(compiled.text()) {
-                // Reject unions/derived sources and un-wrapped `HAVING` with Laravel's exact
-                // `Builder<M>::delete()` error before opening a transaction or modifying rows.
-                return self.delete().await;
+            if let Some(reason) = unsupported_model_delete_reason(compiled.text()) {
+                // Reject unions/derived sources and un-wrapped `HAVING` up front without ever
+                // delegating to an unstamped `self.delete()`.
+                return Err(laravel::Error::from(UnsupportedBulkDeleteQuery(reason)));
             }
             let (conn, tx_matches_builder) = connection_for_builder(self)?;
             return conn
@@ -814,10 +814,9 @@ impl<M: HasUserstamps> UserstampsQueryExt<M> for Builder<M> {
                                 key_query.lock_for_update().pluck::<M::Key>(qualified_key).await?
                             }
                             LockingKeyStrategy::RewrittenDirect(locking_sql) => {
-                                // Single direct locking read with `DISTINCT` / `GROUP BY` / prior
-                                // lock clauses stripped (matching `Builder::delete()`), keeping
-                                // MySQL `REPEATABLE READ` on a current locking read without a
-                                // subquery.
+                                // Single direct locking read with `DISTINCT` / parameter-free
+                                // `GROUP BY` / prior lock clauses stripped, keeping MySQL
+                                // `REPEATABLE READ` on a current locking read without a subquery.
                                 let mut query = tx.query(db::AssertSqlSafe(locking_sql));
                                 for value in compiled_key.bindings() {
                                     query = query.bind(value.clone());
@@ -836,15 +835,38 @@ impl<M: HasUserstamps> UserstampsQueryExt<M> for Builder<M> {
                                     .clone()
                                     .select_column(qualified_key.clone())
                                     .select([qualified_key.clone().alias("userstamps_key")]);
-                                let derived =
-                                    db::table(db::sub(inner, "userstamps_keys")).select(["userstamps_key"]);
-                                let mut lock_q = laravel::model::__query::<M>();
-                                lock_q.on = self.on.clone();
-                                lock_q
-                                    .filter(key.is_in(derived))
-                                    .lock_for_update()
-                                    .pluck(key)
-                                    .await?
+                                let compiled_inner = inner.to_sql()?;
+                                if let Some(inner_no_lock) = strip_trailing_lock_clause(compiled_inner.text())
+                                    .filter(|_| tx_matches_builder)
+                                {
+                                    // Strip any caller-attached lock from the inner derived table
+                                    // (PostgreSQL rejects `DISTINCT ... FOR UPDATE` inside a
+                                    // derived table) and lock only the outer base-table rows.
+                                    let locking_sql = build_derived_subquery_lock_sql(
+                                        tx.driver(),
+                                        M::META.table,
+                                        key.name(),
+                                        inner_no_lock,
+                                    )?;
+                                    let mut query = tx.query(db::AssertSqlSafe(locking_sql));
+                                    for value in compiled_inner.bindings() {
+                                        query = query.bind(value.clone());
+                                    }
+                                    let rows = query.select().await?;
+                                    rows.iter()
+                                        .map(|row| row.try_get::<M::Key>(0))
+                                        .collect::<laravel::Result<Vec<M::Key>>>()?
+                                } else {
+                                    let derived = db::table(db::sub(inner, "userstamps_keys"))
+                                        .select(["userstamps_key"]);
+                                    let mut lock_q = laravel::model::__query::<M>();
+                                    lock_q.on = self.on.clone();
+                                    lock_q
+                                        .filter(key.is_in(derived))
+                                        .lock_for_update()
+                                        .pluck(key)
+                                        .await?
+                                }
                             }
                         }
                     };
@@ -989,9 +1011,21 @@ enum LockingKeyStrategy {
     DerivedSubquery,
 }
 
-/// Returns whether `Builder<M>::delete()` rejects this compiled `SELECT` statement up front
-/// (unions/derived `FROM (...)` sources, or `HAVING` without a join/order/limit/offset wrapper).
-fn rejects_in_model_delete(sql: &str) -> bool {
+#[derive(Debug)]
+struct UnsupportedBulkDeleteQuery(&'static str);
+
+impl fmt::Display for UnsupportedBulkDeleteQuery {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for UnsupportedBulkDeleteQuery {}
+
+/// Returns an error reason when `Builder<M>::delete()` rejects this compiled `SELECT` statement
+/// (unions/derived `FROM (...)` sources, or `HAVING` without a join, order, limit, offset, or
+/// `WHERE` subquery that triggers Laravel's `single_table` wrapper).
+fn unsupported_model_delete_reason(sql: &str) -> Option<&'static str> {
     let tokens = top_level_sql_tokens(sql);
     let has_derived_from = tokens.windows(2).any(|pair| {
         matches!(
@@ -1006,13 +1040,13 @@ fn rejects_in_model_delete(sql: &str) -> bool {
         )
     });
     if has_derived_from || has_set_op {
-        return true;
+        return Some("`delete` needs a table, not a subquery, a union, or raw SQL");
     }
     let has_having = tokens
         .iter()
         .any(|tok| matches!(tok, TopLevelSqlToken::Word(w, _) if w == "having"));
     if !has_having {
-        return false;
+        return None;
     }
     let has_join = tokens
         .iter()
@@ -1026,7 +1060,145 @@ fn rejects_in_model_delete(sql: &str) -> bool {
                 (TopLevelSqlToken::Word(a, _), TopLevelSqlToken::Word(b, _)) if a == "order" && b == "by"
             )
         });
-    !(has_join || has_pagination_or_order)
+    let has_where_subquery = sql_has_where_subquery(sql, &tokens);
+    if has_join || has_pagination_or_order || has_where_subquery {
+        None
+    } else {
+        Some("`delete` can't use `having`; filter with a subquery instead")
+    }
+}
+
+/// Returns whether the top-level `WHERE` clause in `sql` contains a parenthesized `SELECT`
+/// subquery (matching `Condition::has_subquery` in `laravel::model::update::single_table`).
+fn sql_has_where_subquery(sql: &str, tokens: &[TopLevelSqlToken]) -> bool {
+    let Some(where_pos) = tokens.iter().find_map(|tok| match tok {
+        TopLevelSqlToken::Word(w, pos) if w == "where" => Some(*pos),
+        _ => None,
+    }) else {
+        return false;
+    };
+    let where_end = tokens
+        .iter()
+        .find_map(|tok| match tok {
+            TopLevelSqlToken::Word(w, pos)
+                if *pos > where_pos
+                    && matches!(
+                        w.as_str(),
+                        "group" | "having" | "order" | "limit" | "offset" | "for" | "lock"
+                    ) =>
+            {
+                Some(*pos)
+            }
+            _ => None,
+        })
+        .unwrap_or(sql.len());
+    let where_slice = &sql[where_pos..where_end];
+    let mut chars = where_slice.chars().peekable();
+    let mut depth: usize = 0;
+    let mut word = String::new();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\'' | '"' | '`' => {
+                word.clear();
+                let quote = ch;
+                while let Some(next) = chars.next() {
+                    if next == quote {
+                        if chars.peek() == Some(&quote) {
+                            let _ = chars.next();
+                            continue;
+                        }
+                        break;
+                    }
+                }
+            }
+            '(' => {
+                word.clear();
+                depth = depth.saturating_add(1);
+            }
+            ')' => {
+                if depth > 0 && word == "select" {
+                    return true;
+                }
+                word.clear();
+                depth = depth.saturating_sub(1);
+            }
+            c if depth > 0 && (c.is_ascii_alphanumeric() || c == '_') => {
+                word.push(c.to_ascii_lowercase());
+            }
+            _ => {
+                if depth > 0 && word == "select" {
+                    return true;
+                }
+                word.clear();
+            }
+        }
+    }
+    false
+}
+
+/// Returns whether a SQL fragment contains any unquoted `?` or `$N` bind placeholder.
+fn sql_fragment_has_placeholder(fragment: &str) -> bool {
+    let mut chars = fragment.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\'' | '"' | '`' => {
+                let quote = ch;
+                while let Some(next) = chars.next() {
+                    if next == quote {
+                        if chars.peek() == Some(&quote) {
+                            let _ = chars.next();
+                            continue;
+                        }
+                        break;
+                    }
+                }
+            }
+            '?' => return true,
+            '$' if chars.peek().is_some_and(char::is_ascii_digit) => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Strips a trailing top-level row-locking clause (`FOR UPDATE`, `FOR SHARE`, `FOR NO KEY UPDATE`,
+/// `FOR KEY SHARE`, or `LOCK IN SHARE MODE`) from `sql`, returning `None` if no such clause is
+/// present.
+fn strip_trailing_lock_clause(sql: &str) -> Option<&str> {
+    let tokens = top_level_sql_tokens(sql);
+    let lock_pos = tokens.windows(2).find_map(|pair| match (&pair[0], &pair[1]) {
+        (TopLevelSqlToken::Word(a, pos), TopLevelSqlToken::Word(b, _))
+            if (a == "for" && matches!(b.as_str(), "update" | "share" | "no" | "key"))
+                || (a == "lock" && b == "in") =>
+        {
+            Some(*pos)
+        }
+        _ => None,
+    })?;
+    Some(sql[..lock_pos].trim_end())
+}
+
+fn quote_driver_ident(driver: db::Driver, name: &str) -> laravel::Result<String> {
+    laravel_rust_userstamps_core::validate_column_name(name).map_err(core_err)?;
+    Ok(match driver {
+        db::Driver::MySql | db::Driver::MariaDb => format!("`{name}`"),
+        db::Driver::Postgres | db::Driver::Sqlite => format!("\"{name}\""),
+    })
+}
+
+fn build_derived_subquery_lock_sql(
+    driver: db::Driver,
+    table: &str,
+    key_col: &str,
+    inner_sql: &str,
+) -> laravel::Result<String> {
+    let q_table = quote_driver_ident(driver, table)?;
+    let q_key = quote_driver_ident(driver, key_col)?;
+    let q_alias = quote_driver_ident(driver, "userstamps_key")?;
+    let q_derived = quote_driver_ident(driver, "userstamps_keys")?;
+    Ok(format!(
+        "select {q_key} from {q_table} where {q_key} in (select {q_alias} from ({inner_sql}) as {q_derived}) for update"
+    ))
 }
 
 /// Chooses the row-locking key-selection strategy for PostgreSQL, MySQL, and MariaDB.
@@ -1077,9 +1249,12 @@ fn plan_locking_key_strategy(driver: db::Driver, sql: &str, tx_matches_builder: 
     LockingKeyStrategy::Direct
 }
 
-/// Rewrites a single-table, unpaginated compiled `SELECT` that carries `DISTINCT`, top-level
-/// `GROUP BY`, or a prior locking clause (`FOR ...` / `LOCK IN SHARE MODE`) into a direct
-/// `SELECT ... FOR UPDATE` statement with the same bound parameters.
+/// Rewrites a single-table, unpaginated compiled `SELECT` that carries `DISTINCT`, parameter-free
+/// top-level `GROUP BY`, or a prior locking clause (`FOR ...` / `LOCK IN SHARE MODE`) into a
+/// direct `SELECT ... FOR UPDATE` statement with the same bound parameters.
+///
+/// Returns `None` if stripping `GROUP BY` would drop a bind placeholder (the caller then routes
+/// through `DerivedSubquery` so placeholders stay intact).
 fn rewrite_locking_key_select(sql: &str, tokens: &[TopLevelSqlToken], has_distinct: bool) -> Option<String> {
     let truncate_at = tokens.windows(2).find_map(|pair| match (&pair[0], &pair[1]) {
         (TopLevelSqlToken::Word(a, pos), TopLevelSqlToken::Word(b, _))
@@ -1093,6 +1268,12 @@ fn rewrite_locking_key_select(sql: &str, tokens: &[TopLevelSqlToken], has_distin
     });
 
     if !has_distinct && truncate_at.is_none() {
+        return None;
+    }
+
+    if let Some(pos) = truncate_at
+        && sql_fragment_has_placeholder(&sql[pos..])
+    {
         return None;
     }
 
@@ -1371,7 +1552,8 @@ macro_rules! __impl_userstamps_set {
 #[cfg(test)]
 mod bulk_delete_helper_tests {
     use super::{
-        LockingKeyStrategy, parse_debug_on_named, plan_locking_key_strategy, rejects_in_model_delete,
+        LockingKeyStrategy, build_derived_subquery_lock_sql, parse_debug_on_named, plan_locking_key_strategy,
+        strip_trailing_lock_clause, unsupported_model_delete_reason,
     };
     use laravel::db::Driver;
 
@@ -1390,39 +1572,62 @@ mod bulk_delete_helper_tests {
     }
 
     #[test]
-    fn rejects_in_model_delete_matches_laravel_model_delete_rejection_rules() {
-        assert!(!rejects_in_model_delete(
-            r#"select * from "foos" where "foos"."bar" = $1"#
-        ));
-        assert!(!rejects_in_model_delete(
-            r#"select * from "foos" left join "users" on "users"."id" = "foos"."created_by""#
-        ));
-        assert!(!rejects_in_model_delete(
-            r#"select * from "foos" order by "foos"."id" asc limit 1 offset 1"#
-        ));
-        assert!(!rejects_in_model_delete(
-            r#"select * from "foos" where "foos"."id" in ((select "id" from "foos") union (select "id" from "foos"))"#
-        ));
-        assert!(!rejects_in_model_delete(
-            r#"select * from "union" where "having" = 'except'"#
-        ));
-        assert!(!rejects_in_model_delete(
-            r#"select * from "foos" group by "foos"."id" having count(*) > 0 order by "foos"."id" asc"#
-        ));
+    fn unsupported_model_delete_reason_matches_laravel_model_delete_rules() {
+        assert!(unsupported_model_delete_reason(r#"select * from "foos" where "foos"."bar" = $1"#).is_none());
+        assert!(
+            unsupported_model_delete_reason(
+                r#"select * from "foos" left join "users" on "users"."id" = "foos"."created_by""#
+            )
+            .is_none()
+        );
+        assert!(
+            unsupported_model_delete_reason(
+                r#"select * from "foos" order by "foos"."id" asc limit 1 offset 1"#
+            )
+            .is_none()
+        );
+        assert!(
+            unsupported_model_delete_reason(
+                r#"select * from "foos" where "foos"."id" in ((select "id" from "foos") union (select "id" from "foos"))"#
+            )
+            .is_none()
+        );
+        assert!(
+            unsupported_model_delete_reason(r#"select * from "union" where "having" = 'except'"#).is_none()
+        );
+        assert!(
+            unsupported_model_delete_reason(
+                r#"select * from "foos" group by "foos"."id" having count(*) > 0 order by "foos"."id" asc"#
+            )
+            .is_none()
+        );
+        assert!(
+            unsupported_model_delete_reason(
+                r#"select * from "foos" where "foos"."id" in (select "id" from "foos") group by "foos"."id" having count(*) > 0"#
+            )
+            .is_none()
+        );
 
-        assert!(rejects_in_model_delete(
-            r#"select * from "foos" group by "foos"."id" having count(*) > 0"#
-        ));
-        assert!(rejects_in_model_delete(
-            r#"(select * from "foos") union (select * from "foos")"#
-        ));
-        assert!(rejects_in_model_delete(
-            r#"select * from ((select * from "foos") union (select * from "foos")) as "union_0" where "bar" = $1"#
-        ));
+        assert!(
+            unsupported_model_delete_reason(
+                r#"select * from "foos" group by "foos"."id" having count(*) > 0"#
+            )
+            .is_some()
+        );
+        assert!(
+            unsupported_model_delete_reason(r#"(select * from "foos") union (select * from "foos")"#)
+                .is_some()
+        );
+        assert!(
+            unsupported_model_delete_reason(
+                r#"select * from ((select * from "foos") union (select * from "foos")) as "union_0" where "bar" = $1"#
+            )
+            .is_some()
+        );
     }
 
     #[test]
-    fn plan_locking_key_strategy_avoids_subqueries_and_handles_joins_and_pagination() {
+    fn plan_locking_key_strategy_avoids_subqueries_and_handles_joins_params_and_inner_locks() {
         let paginated = r#"select "foos"."id" from "foos" where "foos"."bar" = $1 order by "foos"."id" asc limit 1 offset 1"#;
         assert_eq!(
             plan_locking_key_strategy(Driver::Postgres, paginated, true),
@@ -1449,6 +1654,19 @@ mod bulk_delete_helper_tests {
             )
         );
 
+        let param_grouped_pg =
+            r#"select "foos"."id" from "foos" where "foos"."bar" = $1 group by coalesce("bar", $2)"#;
+        assert_eq!(
+            plan_locking_key_strategy(Driver::Postgres, param_grouped_pg, true),
+            LockingKeyStrategy::DerivedSubquery
+        );
+        let param_grouped_mysql =
+            r#"select `foos`.`id` from `foos` where `foos`.`bar` = ? group by coalesce(`bar`, ?)"#;
+        assert_eq!(
+            plan_locking_key_strategy(Driver::MySql, param_grouped_mysql, true),
+            LockingKeyStrategy::DerivedSubquery
+        );
+
         let distinct_paginated =
             r#"select distinct "foos"."id" from "foos" order by "foos"."id" asc limit 1 offset 1"#;
         assert_eq!(
@@ -1468,6 +1686,19 @@ mod bulk_delete_helper_tests {
         assert_eq!(
             plan_locking_key_strategy(Driver::MySql, left_join, true),
             LockingKeyStrategy::DerivedSubquery
+        );
+
+        let inner_locked_pg =
+            r#"select distinct "foos"."id" as "userstamps_key" from "foos" limit 1 for update"#;
+        let stripped = strip_trailing_lock_clause(inner_locked_pg).unwrap();
+        assert_eq!(
+            stripped,
+            r#"select distinct "foos"."id" as "userstamps_key" from "foos" limit 1"#
+        );
+        let derived_sql = build_derived_subquery_lock_sql(Driver::Postgres, "foos", "id", stripped).unwrap();
+        assert_eq!(
+            derived_sql,
+            r#"select "id" from "foos" where "id" in (select "userstamps_key" from (select distinct "foos"."id" as "userstamps_key" from "foos" limit 1) as "userstamps_keys") for update"#
         );
     }
 }
