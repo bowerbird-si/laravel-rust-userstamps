@@ -536,11 +536,7 @@ impl Userstamps {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{
-        Mutex as StdMutex,
-        atomic::{AtomicUsize, Ordering},
-        mpsc,
-    };
+    use std::sync::{Mutex as StdMutex, mpsc};
     use std::time::Duration;
 
     use laravel::Application;
@@ -555,8 +551,7 @@ mod tests {
     }
 
     static INIT_GATE: StdMutex<Option<InitGate>> = StdMutex::new(None);
-    static PENDING_POLLS: AtomicUsize = AtomicUsize::new(0);
-    static PENDING_TX: StdMutex<Option<mpsc::Sender<()>>> = StdMutex::new(None);
+    static PENDING_TX: StdMutex<Option<mpsc::Sender<std::thread::ThreadId>>> = StdMutex::new(None);
 
     pub(super) async fn maybe_pause_init() {
         let gate = INIT_GATE.lock().unwrap_or_else(PoisonError::into_inner).take();
@@ -567,9 +562,8 @@ mod tests {
     }
 
     pub(super) fn record_pending_poll() {
-        PENDING_POLLS.fetch_add(1, Ordering::SeqCst);
         if let Some(tx) = PENDING_TX.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
-            let _ = tx.send(());
+            let _ = tx.send(thread::current().id());
         }
     }
 
@@ -599,15 +593,14 @@ mod tests {
                 let (entered_tx, entered_rx) = oneshot::channel();
                 let (release_tx, release_rx) = oneshot::channel();
                 let (pending_tx, pending_rx) = mpsc::channel();
-                PENDING_POLLS.store(0, Ordering::SeqCst);
                 *PENDING_TX.lock().unwrap_or_else(PoisonError::into_inner) = Some(pending_tx);
                 *INIT_GATE.lock().unwrap_or_else(PoisonError::into_inner) = Some(InitGate {
                     entered: entered_tx,
                     release: release_rx,
                 });
 
-                // Drive first-use initialization and hold it in Pending until concurrent
-                // imperative toggles park on the in-flight memo.
+                // Drive first-use initialization and hold it in Pending until both concurrent
+                // imperative toggles individually park on the in-flight memo.
                 let init_task = tokio::spawn(context.clone().scope(async move {
                     let _ = context_slot_async().await;
                 }));
@@ -615,22 +608,36 @@ mod tests {
                     .await
                     .map_err(|_| std::io::Error::other("initializer did not start"))?;
 
+                let (inst_tid_tx, inst_tid_rx) = oneshot::channel();
                 let inst_ctx = context.clone();
                 let inst_stop = tokio::spawn(inst_ctx.scope(async move {
+                    let _ = inst_tid_tx.send(thread::current().id());
                     Userstamps::stop_instance::<Item>("db", "0");
                 }));
+                let (model_tid_tx, model_tid_rx) = oneshot::channel();
                 let model_ctx = context.clone();
                 let model_stop = tokio::spawn(model_ctx.scope(async move {
+                    let _ = model_tid_tx.send(thread::current().id());
                     Userstamps::stop_userstamping_for::<Item>();
                 }));
 
-                // Wait deterministically until both blocking toggles observe Poll::Pending.
-                for _ in 0..2 {
-                    pending_rx
+                let inst_tid = inst_tid_rx
+                    .await
+                    .map_err(|_| std::io::Error::other("instance toggle did not start"))?;
+                let model_tid = model_tid_rx
+                    .await
+                    .map_err(|_| std::io::Error::other("model toggle did not start"))?;
+                assert_ne!(inst_tid, model_tid, "toggles must run on distinct worker threads");
+
+                // Require a Pending acknowledgment from EACH toggle's thread (immune to spurious
+                // thread::park wakeups on a single toggle).
+                let mut seen = HashSet::new();
+                while !(seen.contains(&inst_tid) && seen.contains(&model_tid)) {
+                    let tid = pending_rx
                         .recv_timeout(Duration::from_secs(5))
                         .map_err(|_| std::io::Error::other("concurrent toggle did not observe Pending"))?;
+                    seen.insert(tid);
                 }
-                assert!(PENDING_POLLS.load(Ordering::SeqCst) >= 2);
 
                 let _ = release_tx.send(());
                 init_task.await.map_err(std::io::Error::other)?;

@@ -790,46 +790,72 @@ impl<M: HasUserstamps> UserstampsQueryExt<M> for Builder<M> {
                 return self.delete().await;
             };
             let conn = connection_for::<M>()?;
+            let same_connection =
+                format!("{:?}", self.on) == format!("{:?}", laravel::model::__query::<M>().on);
             return conn
                 .transaction(async |tx| {
-                    // Materialize (and on PostgreSQL/MySQL, lock) the matching keys before the
-                    // stamp UPDATE can change whether a row matches the original filter.
+                    // Materialize candidate keys first without adding FOR UPDATE to the caller's
+                    // query (so `.distinct()` / `.group_by()` builders remain valid on PostgreSQL).
                     let key = M::META.key;
                     let qualified_key = col(format!("{}.{}", M::META.table, key.name()));
-                    let mut select = self
+                    let mut keys = self
                         .clone()
                         .select_column(qualified_key.clone())
-                        .use_write_connection();
-                    if tx.driver() != db::Driver::Sqlite {
-                        select = select.lock_for_update();
-                    }
-                    let mut keys = select.pluck::<M::Key>(qualified_key).await?;
+                        .use_write_connection()
+                        .pluck::<M::Key>(qualified_key.clone())
+                        .await?;
                     let mut seen = HashSet::with_capacity(keys.len());
                     keys.retain(|key| seen.insert(key.clone()));
                     let mut deleted = 0;
                     // Bound the bindings per statement, including on SQLite builds with a low limit.
                     for batch in keys.chunks(500) {
+                        let batch_keys: Vec<M::Key> = if tx.driver() == db::Driver::Sqlite {
+                            batch.to_vec()
+                        } else {
+                            // Lock candidate base rows without DISTINCT/GROUP BY, then re-verify
+                            // the caller's filter on those locked rows before stamping/deleting.
+                            let mut lock_q = laravel::model::__query::<M>();
+                            lock_q.on = self.on.clone();
+                            let _ = lock_q
+                                .filter(key.is_in(batch.to_vec()))
+                                .lock_for_update()
+                                .pluck(key)
+                                .await?;
+                            let mut verified = self
+                                .clone()
+                                .filter(key.is_in(batch.to_vec()))
+                                .select_column(qualified_key.clone())
+                                .use_write_connection()
+                                .pluck::<M::Key>(qualified_key.clone())
+                                .await?;
+                            let mut vseen = HashSet::with_capacity(verified.len());
+                            verified.retain(|k| vseen.insert(k.clone()));
+                            verified
+                        };
+                        if batch_keys.is_empty() {
+                            continue;
+                        }
                         let mut target = laravel::model::__query::<M>();
                         target.on = self.on.clone();
-                        let target = target.filter(key.is_in(batch.to_vec()));
-                        let before = if tx.driver() == db::Driver::Sqlite {
-                            Some(target.count().await?)
-                        } else {
-                            None
-                        };
-                        target
-                            .update_values(Values::new().set(col_name, Some(actor.clone())))
-                            .await?;
-                        let affected = target.delete().await?;
-                        if let Some(before_count) = before {
-                            // Laravel 0.3 SQLite reports total_changes(), which includes trigger
-                            // writes; count remaining rows on the builder's own connection so
-                            // both trigger writes and BEFORE DELETE RAISE(IGNORE) skips are
-                            // accounted for accurately even if the builder overrides `.connection`.
+                        let target = target.filter(key.is_in(batch_keys.clone()));
+                        if tx.driver() == db::Driver::Sqlite && same_connection {
+                            target
+                                .update_values(Values::new().set(col_name, Some(actor.clone())))
+                                .await?;
+                            deleted += sqlite_delete_returning_count::<M>(tx, &target).await?;
+                        } else if tx.driver() == db::Driver::Sqlite {
+                            let before_count = target.count().await?;
+                            target
+                                .update_values(Values::new().set(col_name, Some(actor.clone())))
+                                .await?;
+                            let _ = target.delete().await?;
                             let after_count = target.count().await?;
                             deleted += before_count.saturating_sub(after_count);
                         } else {
-                            deleted += affected;
+                            target
+                                .update_values(Values::new().set(col_name, Some(actor.clone())))
+                                .await?;
+                            deleted += target.delete().await?;
                         }
                     }
                     Ok(deleted)
@@ -849,6 +875,36 @@ impl<M: HasUserstamps> UserstampsQueryExt<M> for Builder<M> {
 
         self.update_values(values).await
     }
+}
+
+/// Deletes the keys targeted by `target` from `M`'s table on SQLite using `DELETE ... RETURNING 1`
+/// so the count reflects rows directly deleted by this statement (excluding `AFTER DELETE` trigger
+/// writes, `AFTER DELETE` reinserts of the same key, and rows skipped by `BEFORE DELETE
+/// RAISE(IGNORE)`).
+async fn sqlite_delete_returning_count<M: Model>(
+    tx: &mut db::Transaction<'_>,
+    target: &Builder<M>,
+) -> laravel::Result<u64> {
+    let compiled = target.to_sql()?;
+    let bindings = compiled.bindings();
+    if bindings.is_empty() {
+        return Ok(0);
+    }
+    let table = quote_sqlite_ident(M::META.table)?;
+    let key_col = quote_sqlite_ident(M::META.key.name())?;
+    let placeholders = vec!["?"; bindings.len()].join(", ");
+    let sql = format!("DELETE FROM {table} WHERE {key_col} IN ({placeholders}) RETURNING 1");
+    let mut query = tx.query(db::AssertSqlSafe(sql));
+    for value in bindings {
+        query = query.bind(value.clone());
+    }
+    let rows = query.delete_returning_all().await?;
+    Ok(u64::try_from(rows.len()).unwrap_or(u64::MAX))
+}
+
+fn quote_sqlite_ident(name: &str) -> laravel::Result<String> {
+    laravel_rust_userstamps_core::validate_column_name(name).map_err(core_err)?;
+    Ok(format!("\"{name}\""))
 }
 
 /// Implements [`laravel::model::Hooks`] for a [`HasUserstamps`] model by delegating `creating`,

@@ -1917,6 +1917,36 @@ async fn sqlite_bulk_hard_delete_counts_only_rows_actually_deleted() {
                     .unwrap();
                 assert_eq!(audit.row_id, removed.id);
                 assert_eq!(audit.deleted_by, Some(2));
+
+                // An AFTER DELETE trigger that reinserts a row with the same key must still
+                // count the row directly deleted by DELETE ... RETURNING.
+                db::default_connection()
+                    .unwrap()
+                    .query(
+                        "CREATE TRIGGER foos_reinsert_on_delete AFTER DELETE ON foos \
+                         WHEN OLD.bar = 'respawn' BEGIN \
+                           INSERT INTO foos (id, bar, created_by, updated_by, deleted_by) \
+                           VALUES (OLD.id, 'respawned', OLD.created_by, OLD.updated_by, NULL); \
+                         END",
+                    )
+                    .statement()
+                    .await
+                    .unwrap();
+                let respawn = create!(StandardWithDeletedByFoo { bar: "respawn" })
+                    .await
+                    .unwrap();
+                let respawn_count = Userstamps::acting_as(
+                    4_i64,
+                    StandardWithDeletedByFoo::query()
+                        .distinct()
+                        .filter(StandardWithDeletedByFoo::id.eq(respawn.id))
+                        .delete_with_userstamps(),
+                )
+                .await
+                .unwrap();
+                assert_eq!(respawn_count, 1);
+                let respawned = StandardWithDeletedByFoo::find(respawn.id).await.unwrap().unwrap();
+                assert_eq!(respawned.bar, "respawned");
             })
             .await;
         })
