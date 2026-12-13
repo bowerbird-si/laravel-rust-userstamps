@@ -1947,9 +1947,173 @@ async fn sqlite_bulk_hard_delete_counts_only_rows_actually_deleted() {
                 assert_eq!(respawn_count, 1);
                 let respawned = StandardWithDeletedByFoo::find(respawn.id).await.unwrap().unwrap();
                 assert_eq!(respawned.bar, "respawned");
+
+                // Ordered OFFSET 1 LIMIT 1 must apply OFFSET once (deleting only the second row),
+                // both on a plain query and with `.distinct()`.
+                let p1 = create!(StandardWithDeletedByFoo { bar: "page-plain" })
+                    .await
+                    .unwrap();
+                let p2 = create!(StandardWithDeletedByFoo { bar: "page-plain" })
+                    .await
+                    .unwrap();
+                let p3 = create!(StandardWithDeletedByFoo { bar: "page-plain" })
+                    .await
+                    .unwrap();
+                let plain_count = Userstamps::acting_as(
+                    5_i64,
+                    StandardWithDeletedByFoo::query()
+                        .filter(StandardWithDeletedByFoo::bar.eq("page-plain"))
+                        .order_by(StandardWithDeletedByFoo::id.asc())
+                        .offset(1)
+                        .limit(1)
+                        .delete_with_userstamps(),
+                )
+                .await
+                .unwrap();
+                assert_eq!(plain_count, 1);
+                assert!(StandardWithDeletedByFoo::find(p1.id).await.unwrap().is_some());
+                assert!(StandardWithDeletedByFoo::find(p2.id).await.unwrap().is_none());
+                assert!(StandardWithDeletedByFoo::find(p3.id).await.unwrap().is_some());
+
+                let d1 = create!(StandardWithDeletedByFoo { bar: "page-distinct" })
+                    .await
+                    .unwrap();
+                let d2 = create!(StandardWithDeletedByFoo { bar: "page-distinct" })
+                    .await
+                    .unwrap();
+                let d3 = create!(StandardWithDeletedByFoo { bar: "page-distinct" })
+                    .await
+                    .unwrap();
+                let distinct_count = Userstamps::acting_as(
+                    6_i64,
+                    StandardWithDeletedByFoo::query()
+                        .distinct()
+                        .filter(StandardWithDeletedByFoo::bar.eq("page-distinct"))
+                        .order_by(StandardWithDeletedByFoo::id.asc())
+                        .offset(1)
+                        .limit(1)
+                        .delete_with_userstamps(),
+                )
+                .await
+                .unwrap();
+                assert_eq!(distinct_count, 1);
+                assert!(StandardWithDeletedByFoo::find(d1.id).await.unwrap().is_some());
+                assert!(StandardWithDeletedByFoo::find(d2.id).await.unwrap().is_none());
+                assert!(StandardWithDeletedByFoo::find(d3.id).await.unwrap().is_some());
             })
             .await;
         })
+        .await;
+}
+
+#[tokio::test]
+async fn sqlite_bulk_hard_delete_with_connection_override_uses_delete_returning() {
+    let dir = tempfile::tempdir().unwrap();
+    let secondary_url = format!(
+        "sqlite://{}?mode=rwc",
+        dir.path().join("secondary.sqlite").display()
+    );
+    let mut secondary = laravel::config::database::ConnectionConfig::new(secondary_url);
+    secondary.max_connections = 4;
+
+    Backend::Sqlite
+        .run(
+            Application::configure().with_config(move |config, _| {
+                config
+                    .database
+                    .connections
+                    .insert("secondary".to_owned(), secondary);
+            }),
+            |app| async move {
+                app.scope(async || {
+                    reset_schema_and_users().await;
+                    let default_row = create!(StandardWithDeletedByFoo { bar: "default-stay" })
+                        .await
+                        .unwrap();
+
+                    let sec = db::connection("secondary").unwrap();
+                    sec.query(
+                        "CREATE TABLE foos (\
+                             id INTEGER PRIMARY KEY AUTOINCREMENT,\
+                             bar TEXT NOT NULL,\
+                             created_by INTEGER NULL,\
+                             updated_by INTEGER NULL,\
+                             deleted_by INTEGER NULL,\
+                             deleted_at TEXT NULL\
+                         )",
+                    )
+                    .statement()
+                    .await
+                    .unwrap();
+                    sec.query(
+                        "CREATE TABLE delete_audit (\
+                             id INTEGER PRIMARY KEY AUTOINCREMENT,\
+                             row_id INTEGER NOT NULL,\
+                             deleted_by INTEGER NULL\
+                         )",
+                    )
+                    .statement()
+                    .await
+                    .unwrap();
+                    sec.query(
+                        "CREATE TRIGGER foos_audit_delete AFTER DELETE ON foos BEGIN \
+                             INSERT INTO delete_audit (row_id, deleted_by) VALUES (OLD.id, OLD.deleted_by); \
+                         END",
+                    )
+                    .statement()
+                    .await
+                    .unwrap();
+                    sec.query(
+                        "CREATE TRIGGER foos_reinsert_on_delete AFTER DELETE ON foos \
+                         WHEN OLD.bar = 'respawn' BEGIN \
+                           INSERT INTO foos (id, bar, created_by, updated_by, deleted_by) \
+                           VALUES (OLD.id, 'respawned', OLD.created_by, OLD.updated_by, NULL); \
+                         END",
+                    )
+                    .statement()
+                    .await
+                    .unwrap();
+                    sec.query("INSERT INTO foos (id, bar) VALUES (42, 'respawn')")
+                        .statement()
+                        .await
+                        .unwrap();
+
+                    let count = Userstamps::acting_as(
+                        7_i64,
+                        StandardWithDeletedByFoo::query()
+                            .connection("secondary")
+                            .filter(StandardWithDeletedByFoo::id.eq(42_i64))
+                            .delete_with_userstamps(),
+                    )
+                    .await
+                    .unwrap();
+
+                    assert_eq!(count, 1);
+                    let audit = sec
+                        .table("delete_audit")
+                        .first::<DeleteAuditRow>()
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(audit.row_id, 42);
+                    assert_eq!(audit.deleted_by, Some(7));
+                    let respawned_bar: Option<String> = sec
+                        .table("foos")
+                        .filter(db::col("id").eq(42_i64))
+                        .value("bar")
+                        .await
+                        .unwrap();
+                    assert_eq!(respawned_bar.as_deref(), Some("respawned"));
+                    assert!(
+                        StandardWithDeletedByFoo::find(default_row.id)
+                            .await
+                            .unwrap()
+                            .is_some()
+                    );
+                })
+                .await;
+            },
+        )
         .await;
 }
 

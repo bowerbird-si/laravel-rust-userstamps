@@ -178,7 +178,7 @@ See the [guide](docs/index.md) for migrations, HTTP middleware (`UserstampsMiddl
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-25 tests · 60 PHP fixtures (counted by `kit readme`)
+28 tests · 60 PHP fixtures (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

@@ -789,56 +789,47 @@ impl<M: HasUserstamps> UserstampsQueryExt<M> for Builder<M> {
             let Some((col_name, actor)) = deleted_stamp else {
                 return self.delete().await;
             };
-            let conn = connection_for::<M>()?;
-            let same_connection =
-                format!("{:?}", self.on) == format!("{:?}", laravel::model::__query::<M>().on);
+            let (conn, tx_matches_builder) = connection_for_builder(self)?;
             return conn
                 .transaction(async |tx| {
-                    // Materialize candidate keys first without adding FOR UPDATE to the caller's
-                    // query (so `.distinct()` / `.group_by()` builders remain valid on PostgreSQL).
                     let key = M::META.key;
                     let qualified_key = col(format!("{}.{}", M::META.table, key.name()));
-                    let mut keys = self
-                        .clone()
-                        .select_column(qualified_key.clone())
-                        .use_write_connection()
-                        .pluck::<M::Key>(qualified_key.clone())
-                        .await?;
+                    let key_query = self.clone().select_column(qualified_key.clone());
+                    let mut keys = if tx.driver() == db::Driver::Sqlite {
+                        key_query
+                            .use_write_connection()
+                            .pluck::<M::Key>(qualified_key)
+                            .await?
+                    } else {
+                        let compiled_sql = key_query.to_sql()?;
+                        if needs_subquery_lock(tx.driver(), compiled_sql.text()) {
+                            // Isolate FOR UPDATE on the base table when the caller's query uses
+                            // clauses that forbid direct row locking on this driver (for example
+                            // DISTINCT on PostgreSQL or GROUP BY / HAVING / UNION), while keeping
+                            // LIMIT / OFFSET applied once inside the subquery and avoiding a prior
+                            // non-locking snapshot read.
+                            let mut lock_q = laravel::model::__query::<M>();
+                            lock_q.on = self.on.clone();
+                            lock_q
+                                .filter(key.is_in(key_query))
+                                .lock_for_update()
+                                .pluck(key)
+                                .await?
+                        } else {
+                            // Single locking read: applies LIMIT / OFFSET once and performs a
+                            // current read under MySQL REPEATABLE READ.
+                            key_query.lock_for_update().pluck::<M::Key>(qualified_key).await?
+                        }
+                    };
                     let mut seen = HashSet::with_capacity(keys.len());
                     keys.retain(|key| seen.insert(key.clone()));
                     let mut deleted = 0;
                     // Bound the bindings per statement, including on SQLite builds with a low limit.
                     for batch in keys.chunks(500) {
-                        let batch_keys: Vec<M::Key> = if tx.driver() == db::Driver::Sqlite {
-                            batch.to_vec()
-                        } else {
-                            // Lock candidate base rows without DISTINCT/GROUP BY, then re-verify
-                            // the caller's filter on those locked rows before stamping/deleting.
-                            let mut lock_q = laravel::model::__query::<M>();
-                            lock_q.on = self.on.clone();
-                            let _ = lock_q
-                                .filter(key.is_in(batch.to_vec()))
-                                .lock_for_update()
-                                .pluck(key)
-                                .await?;
-                            let mut verified = self
-                                .clone()
-                                .filter(key.is_in(batch.to_vec()))
-                                .select_column(qualified_key.clone())
-                                .use_write_connection()
-                                .pluck::<M::Key>(qualified_key.clone())
-                                .await?;
-                            let mut vseen = HashSet::with_capacity(verified.len());
-                            verified.retain(|k| vseen.insert(k.clone()));
-                            verified
-                        };
-                        if batch_keys.is_empty() {
-                            continue;
-                        }
                         let mut target = laravel::model::__query::<M>();
                         target.on = self.on.clone();
-                        let target = target.filter(key.is_in(batch_keys.clone()));
-                        if tx.driver() == db::Driver::Sqlite && same_connection {
+                        let target = target.filter(key.is_in(batch.to_vec()));
+                        if tx.driver() == db::Driver::Sqlite && tx_matches_builder {
                             target
                                 .update_values(Values::new().set(col_name, Some(actor.clone())))
                                 .await?;
@@ -905,6 +896,125 @@ async fn sqlite_delete_returning_count<M: Model>(
 fn quote_sqlite_ident(name: &str) -> laravel::Result<String> {
     laravel_rust_userstamps_core::validate_column_name(name).map_err(core_err)?;
     Ok(format!("\"{name}\""))
+}
+
+/// Resolves the database connection targeted by `builder` (including `.connection(...)` overrides)
+/// and reports whether the returned connection is guaranteed to match `builder.on`.
+fn connection_for_builder<M: Model>(builder: &Builder<M>) -> laravel::Result<(db::Connection, bool)> {
+    let debug = format!("{:?}", builder.on);
+    if debug == "Default" {
+        return Ok((db::default_connection()?, true));
+    }
+    if let Some(name) = parse_debug_on_named(&debug) {
+        return Ok((db::connection(&name)?, true));
+    }
+    Ok((connection_for::<M>()?, false))
+}
+
+fn parse_debug_on_named(debug: &str) -> Option<String> {
+    let inner = debug.strip_prefix("Named(\"")?.strip_suffix("\")")?;
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next()? {
+            '\\' => out.push('\\'),
+            '"' => out.push('"'),
+            '\'' => out.push('\''),
+            'n' => out.push('\n'),
+            'r' => out.push('\r'),
+            't' => out.push('\t'),
+            '0' => out.push('\0'),
+            'u' => {
+                if chars.next()? != '{' {
+                    return None;
+                }
+                let mut hex = String::new();
+                loop {
+                    let c = chars.next()?;
+                    if c == '}' {
+                        break;
+                    }
+                    hex.push(c);
+                }
+                let code = u32::from_str_radix(&hex, 16).ok()?;
+                out.push(char::from_u32(code)?);
+            }
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+/// Returns whether a compiled `SELECT` statement contains top-level clauses that forbid attaching
+/// `FOR UPDATE` directly on `driver`.
+fn needs_subquery_lock(driver: db::Driver, sql: &str) -> bool {
+    if driver == db::Driver::Sqlite {
+        return false;
+    }
+    let words = top_level_sql_words(sql);
+    let has_distinct = words
+        .windows(2)
+        .any(|pair| pair[0] == "select" && pair[1] == "distinct");
+    let has_group_by = words.windows(2).any(|pair| pair[0] == "group" && pair[1] == "by");
+    let has_set_or_having = words
+        .iter()
+        .any(|w| matches!(w.as_str(), "having" | "union" | "intersect" | "except"));
+    match driver {
+        db::Driver::Postgres => has_distinct || has_group_by || has_set_or_having,
+        db::Driver::MySql | db::Driver::MariaDb => has_group_by || has_set_or_having,
+        db::Driver::Sqlite => false,
+    }
+}
+
+fn top_level_sql_words(sql: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut chars = sql.chars().peekable();
+    let mut depth: usize = 0;
+
+    let flush = |current: &mut String, words: &mut Vec<String>| {
+        if !current.is_empty() {
+            words.push(std::mem::take(current));
+        }
+    };
+
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\'' | '"' | '`' => {
+                flush(&mut current, &mut words);
+                let quote = ch;
+                while let Some(next) = chars.next() {
+                    if next == quote {
+                        if chars.peek() == Some(&quote) {
+                            let _ = chars.next();
+                            continue;
+                        }
+                        break;
+                    }
+                }
+            }
+            '(' => {
+                flush(&mut current, &mut words);
+                depth = depth.saturating_add(1);
+            }
+            ')' => {
+                flush(&mut current, &mut words);
+                depth = depth.saturating_sub(1);
+            }
+            c if depth == 0 && (c.is_ascii_alphanumeric() || c == '_') => {
+                current.push(c.to_ascii_lowercase());
+            }
+            _ => {
+                flush(&mut current, &mut words);
+            }
+        }
+    }
+    flush(&mut current, &mut words);
+    words
 }
 
 /// Implements [`laravel::model::Hooks`] for a [`HasUserstamps`] model by delegating `creating`,
@@ -1110,4 +1220,46 @@ macro_rules! __impl_userstamps_set {
     ($self:ident, $field:ident, $value:ident) => {
         $self.$field = $value;
     };
+}
+
+#[cfg(test)]
+mod bulk_delete_helper_tests {
+    use super::{needs_subquery_lock, parse_debug_on_named};
+    use laravel::db::Driver;
+
+    #[test]
+    fn parse_debug_on_named_handles_plain_and_escaped_names() {
+        assert_eq!(parse_debug_on_named("Default"), None);
+        assert_eq!(
+            parse_debug_on_named("Named(\"secondary\")"),
+            Some("secondary".to_owned())
+        );
+        assert_eq!(
+            parse_debug_on_named(r#"Named("a\"b\\c\n\u{e9}")"#),
+            Some("a\"b\\c\n\u{e9}".to_owned())
+        );
+        assert_eq!(parse_debug_on_named("Connection(foo)"), None);
+    }
+
+    #[test]
+    fn needs_subquery_lock_matches_driver_for_update_rules() {
+        let plain = r#"select "foos"."id" from "foos" where "foos"."bar" = $1 order by "foos"."id" asc limit 1 offset 1"#;
+        assert!(!needs_subquery_lock(Driver::Postgres, plain));
+        assert!(!needs_subquery_lock(Driver::MySql, plain));
+        assert!(!needs_subquery_lock(Driver::Sqlite, plain));
+
+        let distinct = r#"select distinct "foos"."id" from "foos" order by "foos"."id" asc limit 1 offset 1"#;
+        assert!(needs_subquery_lock(Driver::Postgres, distinct));
+        assert!(!needs_subquery_lock(Driver::MySql, distinct));
+        assert!(!needs_subquery_lock(Driver::Sqlite, distinct));
+
+        let grouped = r#"select "foos"."id" from "foos" group by "foos"."id" having count(*) > 0"#;
+        assert!(needs_subquery_lock(Driver::Postgres, grouped));
+        assert!(needs_subquery_lock(Driver::MySql, grouped));
+
+        // Quoted identifiers or nested subqueries must not false-positive.
+        let nested = r#"select "distinct"."id" from "distinct" where "distinct"."id" in (select distinct "id" from "group by")"#;
+        assert!(!needs_subquery_lock(Driver::Postgres, nested));
+        assert!(!needs_subquery_lock(Driver::MySql, nested));
+    }
 }
