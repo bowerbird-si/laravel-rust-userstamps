@@ -1,6 +1,7 @@
 //! Model trait, lifecycle hook helpers, soft-delete/restore operations, relationship lookups,
 //! and bulk query extensions for Laravel for Rust 0.3 models.
 
+use std::collections::HashSet;
 use std::fmt;
 
 use laravel::db::{self, Builder, Nullable, Value, Values, col};
@@ -391,12 +392,29 @@ pub trait UserstampsModelExt: HasUserstamps {
     /// observe the deleting actor, matching PHP's `Deleting::handle`. Returns `Ok(true)` when the
     /// row was deleted (retaining any in-memory `deleted_at` timestamp, matching Eloquent), or
     /// `Ok(false)` when no matching row existed (leaving `self` unmodified in memory).
+    /// Uses the persisted row to decide whether to stamp. To supply an explicit actor, use
+    /// [`Self::force_delete_with_actor`].
     ///
     /// # Errors
     ///
     /// Returns an error if column names are invalid, if the resolver fails, or if the database
     /// transaction fails.
     fn force_delete(&mut self) -> impl Future<Output = laravel::Result<bool>> + Send;
+
+    /// Force-deletes the row with an explicit actor for its missing `deleted_by` stamp.
+    ///
+    /// Like [`Self::force_delete`], this writes a stamp only when userstamping and soft deletes
+    /// are enabled and the persisted stamp is null. Use this method for a per-delete override,
+    /// since the model's in-memory field can contain a historical value loaded from the database.
+    ///
+    /// # Errors
+    /// Returns the same database and configuration errors as [`Self::force_delete`].
+    fn force_delete_with_actor(
+        &mut self,
+        actor: Self::UserId,
+    ) -> impl Future<Output = laravel::Result<bool>> + Send {
+        force_delete_row(self, Some(actor))
+    }
 
     /// Loads the user who created this model (`$model->creator` in PHP), or `None` if
     /// `created_by` is `None` or no matching row exists.
@@ -581,71 +599,7 @@ impl<M: HasUserstamps> UserstampsModelExt for M {
     }
 
     async fn force_delete(&mut self) -> laravel::Result<bool> {
-        let columns = Self::column_config().map_err(core_err)?;
-        // When `self` is untrashed and carries an explicit caller-provided `deleted_by`, persist
-        // that explicit actor; otherwise compute the candidate actor from the active scope and let
-        // the SQL `WHERE deleted_by IS NULL` predicate inside the transaction decide from the
-        // persisted row (so a stale trashed copy restored by another caller still stamps the
-        // current deleting actor).
-        let pre_delete_stamp: Option<(&'static str, Self::UserId)> = if Self::USES_SOFT_DELETES {
-            let active = self.is_userstamping();
-            let explicit_live = (!self.is_trashed())
-                .then(|| self.deleted_by_value().cloned())
-                .flatten();
-            let candidate = if explicit_live.is_some() {
-                explicit_live
-            } else if active && columns.deleted_by().is_some() {
-                Userstamps::get_user_id::<Self::UserId>().await?
-            } else {
-                None
-            };
-            let plan = plan_deleting(&columns, active, true, None, candidate.as_ref());
-            match (Self::deleted_by_column(), plan.set_deleted_by) {
-                (Some(col), Some((_, id))) => Some((col.name(), id)),
-                _ => None,
-            }
-        } else {
-            None
-        };
-
-        let key_value = model_key_value(self)?;
-        let key_repr = key_repr_from_value(&key_value);
-        let conn_name = connection_name_for::<Self>();
-        let conn = connection_for::<Self>()?;
-        let key_col_name = Self::META.key.name();
-        let stamp_for_tx = pre_delete_stamp.clone();
-
-        let (stamped, deleted): (u64, u64) = conn
-            .transaction(async move |_| {
-                let stamped = if let Some((del_col, id)) = stamp_for_tx {
-                    table_for::<Self>()?
-                        .filter(col(key_col_name).eq(key_value.clone()) & col(del_col).is_null())
-                        .update(Values::new().set(del_col, Some(id)))
-                        .await?
-                } else {
-                    0
-                };
-                let deleted = table_for::<Self>()?
-                    .filter(col(key_col_name).eq(key_value))
-                    .delete()
-                    .await?;
-                Ok((stamped, deleted))
-            })
-            .await?;
-
-        if deleted == 0 {
-            return Ok(false);
-        }
-
-        // Only update in-memory `deleted_by` when the conditional stamp UPDATE actually wrote it.
-        if stamped > 0
-            && let Some((_, id)) = pre_delete_stamp
-        {
-            self.set_deleted_by_value(Some(id));
-        }
-        // Retain in-memory `deleted_at` after force_delete, matching Eloquent's `forceDelete()`.
-        Userstamps::start_instance::<Self>(&conn_name, &key_repr);
-        Ok(true)
+        force_delete_row(self, None).await
     }
 
     async fn find_creator<U: Model>(&self) -> laravel::Result<Option<U>> {
@@ -671,6 +625,65 @@ impl<M: HasUserstamps> UserstampsModelExt for M {
     fn destroyer_query<U: Model>(&self) -> laravel::Result<Builder> {
         user_lookup_query::<U, Self::UserId>(self.deleted_by_value())
     }
+}
+
+async fn force_delete_row<M: HasUserstamps>(
+    model: &mut M,
+    explicit_actor: Option<M::UserId>,
+) -> laravel::Result<bool> {
+    let columns = M::column_config().map_err(core_err)?;
+    let pre_delete_stamp = if M::USES_SOFT_DELETES
+        && model.is_userstamping()
+        && columns.deleted_by().is_some()
+        && let Some(column) = M::deleted_by_column()
+    {
+        let actor = match explicit_actor {
+            Some(actor) => Some(actor),
+            None => Userstamps::get_user_id::<M::UserId>().await?,
+        };
+        actor.map(|id| (column.name(), id))
+    } else {
+        None
+    };
+
+    let key_value = model_key_value(model)?;
+    let key_repr = key_repr_from_value(&key_value);
+    let conn_name = connection_name_for::<M>();
+    let conn = connection_for::<M>()?;
+    let key_col_name = M::META.key.name();
+    let stamp_for_tx = pre_delete_stamp.clone();
+
+    let (stamped, deleted): (u64, u64) = conn
+        .transaction(async move |_| {
+            let stamped = if let Some((del_col, id)) = stamp_for_tx {
+                table_for::<M>()?
+                    .filter(col(key_col_name).eq(key_value.clone()) & col(del_col).is_null())
+                    .update(Values::new().set(del_col, Some(id)))
+                    .await?
+            } else {
+                0
+            };
+            let deleted = table_for::<M>()?
+                .filter(col(key_col_name).eq(key_value))
+                .delete()
+                .await?;
+            Ok((stamped, deleted))
+        })
+        .await?;
+
+    if deleted == 0 {
+        return Ok(false);
+    }
+
+    // Only update in-memory `deleted_by` when the conditional stamp UPDATE actually wrote it.
+    if stamped > 0
+        && let Some((_, id)) = pre_delete_stamp
+    {
+        model.set_deleted_by_value(Some(id));
+    }
+    // Retain in-memory `deleted_at` after force_delete, matching Eloquent's `forceDelete()`.
+    Userstamps::start_instance::<M>(&conn_name, &key_repr);
+    Ok(true)
 }
 
 /// Query-builder extension adding soft-delete scopes and bulk userstamped writes to
@@ -765,29 +778,43 @@ impl<M: HasUserstamps> UserstampsQueryExt<M> for Builder<M> {
         let deleted_stamp = plan_bulk_delete(&columns, active, resolved.as_ref());
 
         if !M::USES_SOFT_DELETES {
-            if let Some((col_name, id)) = deleted_stamp {
-                let col_name = col_name.to_owned();
-                let query = self.clone();
-                let conn = connection_for::<M>()?;
-                let is_sqlite = conn.driver() == db::Driver::Sqlite;
-                return conn
-                    .transaction(async move |_| {
-                        query
-                            .update_values(Values::new().set(col_name.as_str(), Some(id)))
-                            .await?;
-                        if is_sqlite {
-                            // Work around laravel-rust-database 0.3's SQLite driver counting
-                            // trigger rows in `rows_affected` via `total_changes()`.
-                            let direct_rows = query.count().await?;
-                            let _ = query.delete().await?;
-                            Ok(direct_rows)
-                        } else {
-                            query.delete().await
-                        }
-                    })
-                    .await;
+            let conn = connection_for::<M>()?;
+            if deleted_stamp.is_none() && conn.driver() != db::Driver::Sqlite {
+                return self.delete().await;
             }
-            return self.delete().await;
+            return conn
+                .transaction(async |tx| {
+                    let Some((col_name, actor)) = deleted_stamp else {
+                        let deleted = self.delete().await?;
+                        return direct_delete_count(tx, deleted).await;
+                    };
+
+                    // Materialize the keys before the stamp UPDATE can change the filter's match.
+                    let key = M::META.key;
+                    let qualified_key = col(format!("{}.{}", M::META.table, key.name()));
+                    let mut keys = self
+                        .clone()
+                        .select_column(qualified_key.clone())
+                        .use_write_connection()
+                        .pluck::<M::Key>(qualified_key)
+                        .await?;
+                    let mut seen = HashSet::with_capacity(keys.len());
+                    keys.retain(|key| seen.insert(key.clone()));
+                    let mut deleted = 0;
+                    // Bound the bindings per statement, including on SQLite builds with a low limit.
+                    for batch in keys.chunks(500) {
+                        let mut target = laravel::model::__query::<M>();
+                        target.on = self.on.clone();
+                        let target = target.filter(key.is_in(batch.to_vec()));
+                        target
+                            .update_values(Values::new().set(col_name, Some(actor.clone())))
+                            .await?;
+                        let affected = target.delete().await?;
+                        deleted += direct_delete_count(tx, affected).await?;
+                    }
+                    Ok(deleted)
+                })
+                .await;
         }
 
         let Some(deleted_at_col) = M::deleted_at_column() else {
@@ -802,6 +829,18 @@ impl<M: HasUserstamps> UserstampsQueryExt<M> for Builder<M> {
 
         self.update_values(values).await
     }
+}
+
+async fn direct_delete_count(tx: &mut db::Transaction<'_>, reported: u64) -> laravel::Result<u64> {
+    if tx.driver() != db::Driver::Sqlite {
+        return Ok(reported);
+    }
+    // Laravel 0.3 uses total_changes(), which includes trigger writes. Read changes()
+    // immediately on the same connection to count only rows deleted by this statement.
+    tx.query("SELECT changes()")
+        .scalar::<u64>()
+        .await?
+        .ok_or_else(|| std::io::Error::other("SQLite changes() returned no row").into())
 }
 
 /// Implements [`laravel::model::Hooks`] for a [`HasUserstamps`] model by delegating `creating`,

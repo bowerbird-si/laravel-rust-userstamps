@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::task::{Poll, Waker};
+use std::task::{Poll, Wake, Waker};
+use std::thread::{self, Thread};
 
 use laravel::auth::{Auth, Authenticatable};
 use laravel::context::{self, Context};
@@ -151,36 +152,32 @@ async fn context_slot_async() -> Option<Arc<ContextSlot>> {
     Some(context::once(init_context_slot).await)
 }
 
-enum ContextLookup {
-    /// No active `laravel::Context`.
-    NoContext,
-    /// Active `laravel::Context` with its initialized slot.
-    Ready(Arc<ContextSlot>),
-    /// An active `laravel::Context` exists, but its memo slot is still initializing on another
-    /// thread. Must never be treated as `NoContext`.
-    Contended,
+struct ThreadWake(Thread);
+
+impl Wake for ThreadWake {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.0.unpark();
+    }
 }
 
-/// Synchronously retrieves or initializes this `Context`'s in-memory [`ContextSlot`].
-///
-/// Uses the same named `init_context_slot` function item as [`context_slot_async`] so both share
-/// the exact same `laravel::context::once` memo key (`TypeId::of::<F>()`). Distinguishes
-/// [`ContextLookup::NoContext`] from [`ContextLookup::Contended`] so contention inside an active
-/// context can never accidentally match an outer `origin_context == None` scope.
-fn context_slot_sync() -> ContextLookup {
-    if Context::current().is_none() {
-        return ContextLookup::NoContext;
-    }
-    let waker = Waker::noop();
-    let mut cx = std::task::Context::from_waker(waker);
-    for _ in 0..64 {
-        let mut fut = std::pin::pin!(context::once(init_context_slot));
-        if let Poll::Ready(slot) = fut.as_mut().poll(&mut cx) {
-            return ContextLookup::Ready(slot);
+/// The initializer never suspends. A pending poll means another thread is driving the
+/// shared memo to completion. Keep the same future and wait for its wakeup so imperative
+/// toggles apply to the active context, even on first use.
+fn context_slot_sync() -> Option<Arc<ContextSlot>> {
+    Context::current()?;
+    let waker = Waker::from(Arc::new(ThreadWake(thread::current())));
+    let mut cx = std::task::Context::from_waker(&waker);
+    let mut future = std::pin::pin!(context::once(init_context_slot));
+    loop {
+        match future.as_mut().poll(&mut cx) {
+            Poll::Ready(slot) => return Some(slot),
+            Poll::Pending => thread::park(),
         }
-        std::thread::yield_now();
     }
-    ContextLookup::Contended
 }
 
 async fn current_context_id_async() -> Option<u64> {
@@ -455,14 +452,14 @@ impl Userstamps {
     /// and clears automatically when the current request, command, job, or `Application::scope`
     /// ends. Does nothing when called outside a Laravel [`Context`].
     pub fn stop_userstamping_for<M: Model>() {
-        if let ContextLookup::Ready(slot) = context_slot_sync() {
+        if let Some(slot) = context_slot_sync() {
             lock_set(&slot.stopped_models).insert(TypeId::of::<M>());
         }
     }
 
     /// Re-enables userstamping for model type `M` in the current [`Context`].
     pub fn start_userstamping_for<M: Model>() {
-        if let ContextLookup::Ready(slot) = context_slot_sync() {
+        if let Some(slot) = context_slot_sync() {
             lock_set(&slot.stopped_models).remove(&TypeId::of::<M>());
         }
     }
@@ -470,14 +467,8 @@ impl Userstamps {
     /// Returns whether userstamping is currently enabled for model type `M`.
     #[must_use]
     pub fn is_userstamping_for<M: Model>() -> bool {
-        let (slot, scope) = match context_slot_sync() {
-            ContextLookup::NoContext => (None, current_scope_for(None)),
-            ContextLookup::Ready(slot) => {
-                let scope = current_scope_for(Some(slot.id));
-                (Some(slot), scope)
-            }
-            ContextLookup::Contended => return true,
-        };
+        let slot = context_slot_sync();
+        let scope = current_scope_for(slot.as_ref().map(|slot| slot.id));
         if let Some(&flag) = scope.stamping_models.get(&TypeId::of::<M>()) {
             return flag;
         }
@@ -493,7 +484,7 @@ impl Userstamps {
     }
 
     pub(crate) fn stop_instance<M: Model>(connection: &str, key_repr: &str) {
-        if let ContextLookup::Ready(slot) = context_slot_sync() {
+        if let Some(slot) = context_slot_sync() {
             lock_set(&slot.stopped_instances).insert((
                 TypeId::of::<M>(),
                 connection.to_owned(),
@@ -503,7 +494,7 @@ impl Userstamps {
     }
 
     pub(crate) fn start_instance<M: Model>(connection: &str, key_repr: &str) {
-        if let ContextLookup::Ready(slot) = context_slot_sync() {
+        if let Some(slot) = context_slot_sync() {
             lock_set(&slot.stopped_instances).remove(&(
                 TypeId::of::<M>(),
                 connection.to_owned(),
@@ -513,14 +504,8 @@ impl Userstamps {
     }
 
     pub(crate) fn is_instance_userstamping<M: Model>(connection: &str, key_repr: &str) -> bool {
-        let (slot, scope) = match context_slot_sync() {
-            ContextLookup::NoContext => (None, current_scope_for(None)),
-            ContextLookup::Ready(slot) => {
-                let scope = current_scope_for(Some(slot.id));
-                (Some(slot), scope)
-            }
-            ContextLookup::Contended => return true,
-        };
+        let slot = context_slot_sync();
+        let scope = current_scope_for(slot.as_ref().map(|slot| slot.id));
         if let Some(&flag) = scope.stamping_models.get(&TypeId::of::<M>()) {
             return flag;
         }
@@ -540,5 +525,62 @@ impl Userstamps {
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Barrier;
+
+    use laravel::Application;
+    use laravel::model::model;
+
+    use super::*;
+
+    #[model]
+    struct Item {
+        id: i64,
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_first_use_applies_each_context_toggle() -> laravel::Result<()> {
+        let app = Application::configure().create();
+        Userstamps::without_userstamping(async {
+            for _ in 0..32 {
+                app.scope(async || {
+                    let context =
+                        Context::current().ok_or_else(|| std::io::Error::other("missing context"))?;
+                    let barrier = Arc::new(Barrier::new(4));
+                    let tasks: Vec<_> = (0..4)
+                        .map(|index| {
+                            let barrier = Arc::clone(&barrier);
+                            let key = index.to_string();
+                            tokio::spawn(context.clone().scope(async move {
+                                barrier.wait();
+                                Userstamps::stop_instance::<Item>("db", &key);
+                                barrier.wait();
+                                assert!(!Userstamps::is_instance_userstamping::<Item>("db", &key));
+                                Userstamps::start_instance::<Item>("db", &key);
+                                assert!(Userstamps::is_instance_userstamping::<Item>("db", &key));
+                            }))
+                        })
+                        .collect();
+
+                    for task in tasks {
+                        task.await.map_err(std::io::Error::other)?;
+                    }
+                    assert!(Userstamps::is_userstamping_for::<Item>());
+                    Userstamps::stop_userstamping_for::<Item>();
+                    assert!(!Userstamps::is_userstamping_for::<Item>());
+                    Userstamps::start_userstamping_for::<Item>();
+                    assert!(Userstamps::is_userstamping_for::<Item>());
+                    Ok::<_, laravel::Error>(())
+                })
+                .await?;
+                assert!(!Userstamps::is_userstamping_for::<Item>());
+            }
+            Ok(())
+        })
+        .await
     }
 }

@@ -6,6 +6,15 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-13
+
+### Fixed
+
+- Publish the single-use request guard's principal to downstream Laravel authentication and policies, including when earlier middleware cached a session user of the same type.
+- Apply context-local suppression toggles even when concurrent callers initialize the context's state at the same time.
+- Treat the persisted `deleted_by` as authoritative during force-delete. Use `force_delete_with_actor` to explicitly supply the actor for a missing stamp.
+- Capture bulk hard-delete targets before stamping. On SQLite, report the rows directly deleted, excluding trigger writes and rows skipped by a delete trigger.
+
 ## [0.1.0] - 2026-12-12
 
 Requires `laravel-rust` 0.3.

@@ -2182,9 +2182,10 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-userstamps"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "laravel-rust",
+ "laravel-rust-http",
  "laravel-rust-userstamps-core",
  "serde",
  "serde_json",
@@ -2196,7 +2197,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-userstamps-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",

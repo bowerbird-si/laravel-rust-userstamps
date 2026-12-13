@@ -4,6 +4,7 @@ use std::marker::PhantomData;
 
 use laravel::auth::{Authenticatable, RequestGuard};
 use laravel::http::{Middleware, Next, Request, Response};
+use laravel_http::auth::{AuthCache, RequestUser};
 
 use crate::model::StampId;
 use crate::scope::Userstamps;
@@ -223,7 +224,8 @@ where
 /// Combined authentication + userstamping middleware created by
 /// [`UserstampsMiddleware::authenticate_via`] that evaluates [`RequestGuard`] `G` once, rejects
 /// unauthenticated requests with `401 Unauthorized`, and binds that exact principal into a fresh
-/// userstamps scope without reading any session cookie.
+/// userstamps scope without reading any session cookie. Downstream auth lookups for `G::User`
+/// start from the guard principal, including when earlier middleware cached session auth.
 pub struct AuthenticateAndStampVia<G> {
     _guard: PhantomData<fn() -> G>,
 }
@@ -264,12 +266,17 @@ where
     G::User: Authenticatable,
     <G::User as Authenticatable>::Id: StampId,
 {
-    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+    async fn handle(&self, mut request: Request, next: Next) -> laravel::Result<Response> {
         let guard = laravel::container::resolve::<G>().await?;
         let Some(user) = guard.user(&request).await? else {
             return Err(laravel::abort(401));
         };
         let user_id = user.auth_id();
+        let extensions = request.extensions_mut();
+        RequestUser::insert(extensions, user);
+        // Laravel 0.3 checks the auth cache before looking up the request user. A fresh
+        // request-local cache also takes precedence over a previously populated context cache.
+        extensions.insert(AuthCache::default());
         Ok(Userstamps::run_in_fresh_http_scope(Some(user_id), next.run(request)).await)
     }
 }

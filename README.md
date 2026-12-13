@@ -178,10 +178,13 @@ See the [guide](docs/index.md) for migrations, HTTP middleware (`UserstampsMiddl
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-22 tests · 60 PHP fixtures (counted by `kit readme`)
+25 tests · 60 PHP fixtures (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->
+## Related packages
+
+- [`laravel-go-userstamps`](https://github.com/bowerbird-si/laravel-go-userstamps): the Go version of this package.
 <!-- /kit:related -->
 
 ## Contributing

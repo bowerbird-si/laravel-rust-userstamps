@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use laravel::Application;
-use laravel::auth::{Auth, Authenticatable, Authenticate, RequestGuard, UserProvider};
+use laravel::auth::{Auth, Authenticatable, Authenticate, Authenticated, RequestGuard, UserProvider, policy};
 use laravel::db::{self, col, values};
 use laravel::hash::PasswordHash;
 use laravel::http::{Json, Request};
@@ -1839,6 +1839,91 @@ async fn nested_request_and_app_scopes_are_isolated() {
 }
 
 #[tokio::test]
+async fn bulk_hard_delete_uses_keys_selected_before_stamping() {
+    Backend::Sqlite
+        .run(Application::configure(), |app| async move {
+            app.scope(async || {
+                reset_schema_and_users().await;
+                let target = create!(StandardWithDeletedByFoo { bar: "target" }).await.unwrap();
+                let excluded = create!(StandardWithDeletedByFoo {
+                    bar: "excluded",
+                    deleted_by: 1_i64
+                })
+                .await
+                .unwrap();
+
+                let query =
+                    StandardWithDeletedByFoo::query().filter(StandardWithDeletedByFoo::deleted_by.is_null());
+                let count = Userstamps::acting_as(2_i64, query.delete_with_userstamps())
+                    .await
+                    .unwrap();
+
+                assert_eq!(count, 1);
+                assert!(StandardWithDeletedByFoo::find(target.id).await.unwrap().is_none());
+                assert!(
+                    StandardWithDeletedByFoo::find(excluded.id)
+                        .await
+                        .unwrap()
+                        .is_some()
+                );
+                let audit = db::table("delete_audit")
+                    .first::<DeleteAuditRow>()
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(audit.row_id, target.id);
+                assert_eq!(audit.deleted_by, Some(2));
+            })
+            .await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn sqlite_bulk_hard_delete_counts_only_rows_actually_deleted() {
+    Backend::Sqlite
+        .run(Application::configure(), |app| async move {
+            app.scope(async || {
+                reset_schema_and_users().await;
+                db::default_connection()
+                    .unwrap()
+                    .query(
+                        "CREATE TRIGGER foos_skip_delete BEFORE DELETE ON foos \
+                     WHEN OLD.bar = 'keep' BEGIN SELECT RAISE(IGNORE); END",
+                    )
+                    .statement()
+                    .await
+                    .unwrap();
+                let kept = create!(StandardWithDeletedByFoo { bar: "keep" }).await.unwrap();
+                let removed = create!(StandardWithDeletedByFoo { bar: "remove" }).await.unwrap();
+
+                let query = StandardWithDeletedByFoo::query();
+                let count = Userstamps::acting_as(2_i64, query.delete_with_userstamps())
+                    .await
+                    .unwrap();
+
+                assert_eq!(count, 1);
+                assert!(StandardWithDeletedByFoo::find(kept.id).await.unwrap().is_some());
+                assert!(
+                    StandardWithDeletedByFoo::find(removed.id)
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
+                let audit = db::table("delete_audit")
+                    .first::<DeleteAuditRow>()
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(audit.row_id, removed.id);
+                assert_eq!(audit.deleted_by, Some(2));
+            })
+            .await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn stale_soft_delete_and_restore_do_not_overwrite_stamps() {
     Backend::Sqlite
         .run(Application::configure(), |app| async move {
@@ -1930,21 +2015,43 @@ async fn stale_soft_delete_and_restore_do_not_overwrite_stamps() {
                     .unwrap();
                 assert_eq!(audit2.deleted_by, Some(2));
 
-                // Explicit caller-provided `deleted_by` on a live model is persisted before
-                // DELETE so database triggers observe the explicit actor.
-                let mut explicit_live =
-                    Userstamps::acting_as(1_i64, create!(SoftDeletesFoo { bar: "explicit-fd" }))
-                        .await
-                        .unwrap();
-                explicit_live.deleted_by = Some(3);
+                // A live copy may hold a historical deleted_by if the row was restored
+                // with stamping suppressed. Clearing the DB field must not turn it into
+                // an explicit override when that copy is force-deleted.
+                let historical = create!(SoftDeletesFoo {
+                    bar: "historical-live",
+                    deleted_by: 2_i64
+                })
+                .await
+                .unwrap();
+                let mut stale = SoftDeletesFoo::find_or_fail(historical.id).await.unwrap();
+                assert!(!stale.is_trashed());
+                assert_eq!(stale.deleted_by, Some(2));
+                db::table("foos")
+                    .filter(col("id").eq(stale.id))
+                    .update(values! { deleted_by: None::<i64> })
+                    .await
+                    .unwrap();
+
+                assert!(Userstamps::acting_as(3_i64, stale.force_delete()).await.unwrap());
+                assert_eq!(stale.deleted_by, Some(3));
+                let audit = db::table("delete_audit")
+                    .filter(col("row_id").eq(stale.id))
+                    .first::<DeleteAuditRow>()
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(audit.deleted_by, Some(3));
+
+                // Explicit per-delete actor takes precedence over the scope actor.
+                let mut explicit_live = create!(SoftDeletesFoo { bar: "explicit-fd" }).await.unwrap();
                 assert!(
-                    Userstamps::acting_as(2_i64, explicit_live.force_delete())
+                    Userstamps::acting_as(2_i64, explicit_live.force_delete_with_actor(3))
                         .await
                         .unwrap()
                 );
                 assert_eq!(explicit_live.deleted_by, Some(3));
                 let audit3 = db::table("delete_audit")
-                    .select(["row_id", "deleted_by"])
                     .filter(col("row_id").eq(explicit_live.id))
                     .first::<DeleteAuditRow>()
                     .await
@@ -1968,18 +2075,32 @@ struct StatefulSingleUseGuard {
 }
 
 impl RequestGuard for StatefulSingleUseGuard {
-    type User = ApiClient;
+    type User = User;
 
-    async fn user(&self, request: &Request) -> laravel::Result<Option<ApiClient>> {
+    async fn user(&self, request: &Request) -> laravel::Result<Option<User>> {
         let n = self.calls.fetch_add(1, Ordering::SeqCst);
         if n > 0 {
             return Ok(None);
         }
-        Ok(request
+        let Some(id) = request
             .bearer_token()
             .and_then(|t| t.strip_prefix("once-"))
             .and_then(|s| s.parse::<i64>().ok())
-            .map(|id| ApiClient { id }))
+        else {
+            return Ok(None);
+        };
+        // The outer middleware has cached session auth for the same user type.
+        assert_eq!(request.user::<User>().await?.map(|user| user.id), Some(1));
+        User::find(id).await
+    }
+}
+
+struct StampPolicy;
+
+#[policy]
+impl StampPolicy {
+    pub fn create(user: &User) -> bool {
+        user.id == 3
     }
 }
 
@@ -2006,12 +2127,20 @@ async fn stateful_request_guard_evaluated_once_with_authenticate_via() {
                 web.middleware(UserstampsMiddleware::<User>::new()).group(|web| {
                     web.middleware(UserstampsMiddleware::authenticate_via::<StatefulSingleUseGuard>())
                         .group(|protected| {
-                            protected.post("/web/once", || async {
-                                let post = create!(SoftDeletesFoo { bar: "once" }).await?;
-                                Ok::<_, laravel::Error>(Json(json!({
-                                    "created_by": post.created_by,
-                                })))
-                            });
+                            protected.post(
+                                "/web/once",
+                                |principal: Authenticated<User>, request: Request| async move {
+                                    request.authorize(StampPolicy::create, ()).await?;
+                                    let request_user = request.user::<User>().await?;
+                                    let post = create!(SoftDeletesFoo { bar: "once" }).await?;
+                                    Ok::<_, laravel::Error>(Json(json!({
+                                        "created_by": post.created_by,
+                                        "updated_by": post.updated_by,
+                                        "request_user": request_user.map(|user| user.id),
+                                        "authenticated": principal.id,
+                                    })))
+                                },
+                            );
                         });
                 });
             });
@@ -2031,7 +2160,10 @@ async fn stateful_request_guard_evaluated_once_with_authenticate_via() {
                 .await;
             res.assert_ok();
             let body: Value = res.json();
-            assert_eq!(body["created_by"], json!(3));
+            assert_eq!(
+                body,
+                json!({"created_by": 3, "updated_by": 3, "request_user": 3, "authenticated": 3})
+            );
             assert_eq!(calls_web.load(Ordering::SeqCst), 1);
 
             // Second request fails guard with 401 (never falls back to session user 1).
