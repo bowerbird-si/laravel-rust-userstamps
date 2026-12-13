@@ -1948,21 +1948,66 @@ async fn sqlite_bulk_hard_delete_counts_only_rows_actually_deleted() {
                 let respawned = StandardWithDeletedByFoo::find(respawn.id).await.unwrap().unwrap();
                 assert_eq!(respawned.bar, "respawned");
 
-                // Ordered OFFSET 1 LIMIT 1 must apply OFFSET once (deleting only the second row),
-                // both on a plain query and with `.distinct()`.
-                let p1 = create!(StandardWithDeletedByFoo { bar: "page-plain" })
+                // Clauses that Laravel's `Builder<M>::delete()` rejects (UNION — bare or
+                // filtered — and HAVING) must fail before mutating any rows.
+                let p1 = create!(StandardWithDeletedByFoo { bar: "page-subquery" })
                     .await
                     .unwrap();
-                let p2 = create!(StandardWithDeletedByFoo { bar: "page-plain" })
+                let p2 = create!(StandardWithDeletedByFoo { bar: "page-subquery" })
                     .await
                     .unwrap();
-                let p3 = create!(StandardWithDeletedByFoo { bar: "page-plain" })
+                let p3 = create!(StandardWithDeletedByFoo { bar: "page-subquery" })
                     .await
                     .unwrap();
-                let plain_count = Userstamps::acting_as(
-                    5_i64,
+
+                assert!(
+                    Userstamps::acting_as(
+                        5_i64,
+                        db::union([
+                            StandardWithDeletedByFoo::query().filter(StandardWithDeletedByFoo::id.eq(p1.id)),
+                            StandardWithDeletedByFoo::query().filter(StandardWithDeletedByFoo::id.eq(p2.id)),
+                        ])
+                        .delete_with_userstamps(),
+                    )
+                    .await
+                    .is_err()
+                );
+                assert!(
+                    Userstamps::acting_as(
+                        5_i64,
+                        db::union([
+                            StandardWithDeletedByFoo::query().filter(StandardWithDeletedByFoo::id.eq(p1.id)),
+                            StandardWithDeletedByFoo::query().filter(StandardWithDeletedByFoo::id.eq(p2.id)),
+                        ])
+                        .filter(StandardWithDeletedByFoo::bar.eq("page-subquery"))
+                        .delete_with_userstamps(),
+                    )
+                    .await
+                    .is_err()
+                );
+                assert!(
+                    Userstamps::acting_as(
+                        5_i64,
+                        StandardWithDeletedByFoo::query()
+                            .group_by([StandardWithDeletedByFoo::id])
+                            .having(db::col("id").gt(0_i64))
+                            .delete_with_userstamps(),
+                    )
+                    .await
+                    .is_err()
+                );
+                assert!(StandardWithDeletedByFoo::find(p1.id).await.unwrap().is_some());
+                assert!(StandardWithDeletedByFoo::find(p2.id).await.unwrap().is_some());
+                assert!(StandardWithDeletedByFoo::find(p3.id).await.unwrap().is_some());
+
+                // Ordered OFFSET 1 LIMIT 1 with `LEFT JOIN` and `.distinct()` succeeds and
+                // applies OFFSET once, deleting only the middle row.
+                let paged_count = Userstamps::acting_as(
+                    6_i64,
                     StandardWithDeletedByFoo::query()
-                        .filter(StandardWithDeletedByFoo::bar.eq("page-plain"))
+                        .left_join("users", db::col("users.id").eq(db::col("foos.created_by")))
+                        .distinct()
+                        .filter(StandardWithDeletedByFoo::bar.eq("page-subquery"))
                         .order_by(StandardWithDeletedByFoo::id.asc())
                         .offset(1)
                         .limit(1)
@@ -1970,36 +2015,10 @@ async fn sqlite_bulk_hard_delete_counts_only_rows_actually_deleted() {
                 )
                 .await
                 .unwrap();
-                assert_eq!(plain_count, 1);
+                assert_eq!(paged_count, 1);
                 assert!(StandardWithDeletedByFoo::find(p1.id).await.unwrap().is_some());
                 assert!(StandardWithDeletedByFoo::find(p2.id).await.unwrap().is_none());
                 assert!(StandardWithDeletedByFoo::find(p3.id).await.unwrap().is_some());
-
-                let d1 = create!(StandardWithDeletedByFoo { bar: "page-distinct" })
-                    .await
-                    .unwrap();
-                let d2 = create!(StandardWithDeletedByFoo { bar: "page-distinct" })
-                    .await
-                    .unwrap();
-                let d3 = create!(StandardWithDeletedByFoo { bar: "page-distinct" })
-                    .await
-                    .unwrap();
-                let distinct_count = Userstamps::acting_as(
-                    6_i64,
-                    StandardWithDeletedByFoo::query()
-                        .distinct()
-                        .filter(StandardWithDeletedByFoo::bar.eq("page-distinct"))
-                        .order_by(StandardWithDeletedByFoo::id.asc())
-                        .offset(1)
-                        .limit(1)
-                        .delete_with_userstamps(),
-                )
-                .await
-                .unwrap();
-                assert_eq!(distinct_count, 1);
-                assert!(StandardWithDeletedByFoo::find(d1.id).await.unwrap().is_some());
-                assert!(StandardWithDeletedByFoo::find(d2.id).await.unwrap().is_none());
-                assert!(StandardWithDeletedByFoo::find(d3.id).await.unwrap().is_some());
             })
             .await;
         })
