@@ -1631,7 +1631,7 @@ struct ApiClientGuard;
 impl RequestGuard for ApiClientGuard {
     type User = ApiClient;
 
-    async fn user(&self, request: &Request) -> laravel::Result<Option<ApiClient>> {
+    async fn user(&self, request: &mut Request) -> laravel::Result<Option<ApiClient>> {
         Ok(request
             .bearer_token()
             .and_then(|token| token.strip_prefix("client-"))
@@ -1645,7 +1645,7 @@ struct UserTokenGuard;
 impl RequestGuard for UserTokenGuard {
     type User = User;
 
-    async fn user(&self, request: &Request) -> laravel::Result<Option<User>> {
+    async fn user(&self, request: &mut Request) -> laravel::Result<Option<User>> {
         let Some(id) = request
             .bearer_token()
             .and_then(|token| token.strip_prefix("user-"))
@@ -2311,7 +2311,7 @@ struct StatefulSingleUseGuard {
 impl RequestGuard for StatefulSingleUseGuard {
     type User = User;
 
-    async fn user(&self, request: &Request) -> laravel::Result<Option<User>> {
+    async fn user(&self, request: &mut Request) -> laravel::Result<Option<User>> {
         let n = self.calls.fetch_add(1, Ordering::SeqCst);
         if n > 0 {
             return Ok(None);

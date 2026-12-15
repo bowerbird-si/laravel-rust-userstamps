@@ -199,7 +199,7 @@ where
     G::User: Authenticatable,
     <G::User as Authenticatable>::Id: StampId,
 {
-    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+    async fn handle(&self, mut request: Request, next: Next) -> laravel::Result<Response> {
         // On stateless routes (no session), reuse the principal already attached by
         // `Authenticate::via::<G>()` or `TestRequest::acting_as::<G::User>()` before calling
         // `G::user`, avoiding double evaluation on stateful guards.
@@ -215,7 +215,7 @@ where
         }
 
         let guard = laravel::container::resolve::<G>().await?;
-        let user_id = guard.user(&request).await?.map(|user| user.auth_id());
+        let user_id = guard.user(&mut request).await?.map(|user| user.auth_id());
 
         Ok(Userstamps::run_in_fresh_http_scope(user_id, next.run(request)).await)
     }
@@ -268,7 +268,7 @@ where
 {
     async fn handle(&self, mut request: Request, next: Next) -> laravel::Result<Response> {
         let guard = laravel::container::resolve::<G>().await?;
-        let Some(user) = guard.user(&request).await? else {
+        let Some(user) = guard.user(&mut request).await? else {
             return Err(laravel::abort(401));
         };
         let user_id = user.auth_id();
