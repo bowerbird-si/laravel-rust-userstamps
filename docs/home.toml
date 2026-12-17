@@ -4,7 +4,7 @@ install = "laravel-rust-userstamps = \"0.1\""
 
 [[feature]]
 title = "Automatic lifecycle stamping"
-text = "Hooks into Laravel for Rust 0.3 model creates and updates, stamps deleted_by on soft delete without touching updated_by, and clears deleted_by on restore."
+text = "Hooks into Laravel for Rust 0.4 model creates and updates, stamps deleted_by on soft delete without touching updated_by, and clears deleted_by on restore."
 
 [[feature]]
 title = "Custom and disabled columns"

@@ -29,7 +29,7 @@ sqlite = ["laravel-rust/database-sqlite"]
 
 [dependencies]
 laravel-rust = { workspace = true, features = ["database"] }
-laravel-http = { package = "laravel-rust-http", version = "0.3", default-features = false }
+laravel-http = { package = "laravel-rust-http", version = "0.4", default-features = false }
 laravel-rust-userstamps-core.workspace = true
 tokio = { version = "1", default-features = false }
 

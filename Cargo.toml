@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -12,8 +12,8 @@ homepage = "https://oss.bowerbird.si/userstamps/"
 authors = ["Bowerbird SI"]
 
 [workspace.dependencies]
-laravel-rust = { version = "0.3", default-features = false }
-laravel-rust-userstamps-core = { version = "0.1.1", path = "crates/laravel-rust-userstamps-core" }
+laravel-rust = { version = "0.4", default-features = false }
+laravel-rust-userstamps-core = { version = "0.2.0", path = "crates/laravel-rust-userstamps-core" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

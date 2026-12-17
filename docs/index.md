@@ -2,7 +2,7 @@
 
 Rust port of [`wildside/userstamps`](https://github.com/mattiverse/Laravel-Userstamps): maintain `created_by`, `updated_by`, and `deleted_by` columns on Laravel for Rust models.
 
-The package hooks into Laravel for Rust 0.3 model writes to record which user created, last updated, or soft-deleted each row, and clears `deleted_by` on restore. Use `laravel-rust-userstamps` for full model, query, middleware, and migration integration, or depend on `laravel-rust-userstamps-core` for the framework-free stamping rules alone.
+The package hooks into Laravel for Rust 0.4 model writes to record which user created, last updated, or soft-deleted each row, and clears `deleted_by` on restore. Use `laravel-rust-userstamps` for full model, query, middleware, and migration integration, or depend on `laravel-rust-userstamps-core` for the framework-free stamping rules alone.
 
 | If you want to... | Read |
 | --- | --- |
