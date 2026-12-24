@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Common failure modes, error variants, and answers to recurring questions when integrating `laravel-rust-userstamps` with Laravel for Rust 0.3.
+Common failure modes, error variants, and answers to recurring questions when integrating `laravel-rust-userstamps` with Laravel for Rust 0.5.
 
 ## `created_by` and `updated_by` stay `NULL` on writes
 
@@ -38,7 +38,7 @@ Common failure modes, error variants, and answers to recurring questions when in
 ## Database driver compile error with `default-features = false`
 
 - **Symptom:** Compiling `laravel-rust-userstamps` with `default-features = false` and no driver feature fails inside `laravel-rust-database`.
-- **Cause:** Laravel for Rust 0.3 requires at least one database driver feature (`postgres`, `mysql`, or `sqlite`) when its `database` feature is active (`laravel/rust-framework#419`).
+- **Cause:** Laravel for Rust 0.5 requires at least one database driver feature (`postgres`, `mysql`, or `sqlite`) when its `database` feature is active (`laravel/rust-framework#419`).
 - **Fix:** Keep default features for PostgreSQL, or enable one driver feature explicitly: `default-features = false, features = ["sqlite"]` (or `["mysql"]`).
 
 ## Mid-handler `auth.login()` or `auth.logout()` is not reflected

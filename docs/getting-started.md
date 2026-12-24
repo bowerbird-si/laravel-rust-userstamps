@@ -5,29 +5,29 @@ Install `laravel-rust-userstamps`, add the userstamp columns to a table, wire `H
 ## Prerequisites
 
 - Rust 1.99 or newer (edition 2024).
-- A Laravel for Rust 0.4 application (for the adapter crate).
+- A Laravel for Rust 0.5 application (for the adapter crate).
 
 ## Install
 
-Add `laravel-rust-userstamps` to your `Cargo.toml`. Because Laravel for Rust 0.4 requires at least one database driver feature, `postgres` is enabled by default:
+Add `laravel-rust-userstamps` to your `Cargo.toml`. Because Laravel for Rust 0.5 requires at least one database driver feature, `postgres` is enabled by default:
 
 ```toml
 [dependencies]
-laravel-rust-userstamps = "0.2"
+laravel-rust-userstamps = "0.3"
 ```
 
 For SQLite or MySQL, turn off default features and pick your driver feature:
 
 ```toml
 [dependencies]
-laravel-rust-userstamps = { version = "0.2", default-features = false, features = ["sqlite"] }
+laravel-rust-userstamps = { version = "0.3", default-features = false, features = ["sqlite"] }
 ```
 
 To use the stamping rules without Laravel for Rust, depend on the framework-free core crate:
 
 ```toml
 [dependencies]
-laravel-rust-userstamps-core = "0.2"
+laravel-rust-userstamps-core = "0.3"
 ```
 
 ## Add columns in a migration

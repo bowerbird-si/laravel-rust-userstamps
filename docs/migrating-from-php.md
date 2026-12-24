@@ -1,6 +1,6 @@
 # Migrating from PHP
 
-Map `wildside/userstamps` 4.0.0 traits, constants, relationships, query macros, and Blueprint helpers to `laravel-rust-userstamps` on Laravel for Rust 0.3.
+Map `wildside/userstamps` 4.0.0 traits, constants, relationships, query macros, and Blueprint helpers to `laravel-rust-userstamps` on Laravel for Rust 0.5.
 
 ## PHP-to-Rust mapping
 
@@ -103,7 +103,7 @@ async fn run(actor_id: i64) -> laravel::Result<()> {
 
 ## Migration traps
 
-- **Wire authentication explicitly:** Laravel for Rust 0.3 does not expose `Auth::id()` inside `Hooks::creating` or `Hooks::updating` without a request. Attach `UserstampsMiddleware::<User>::new()` to your routes, use `Userstamps::with_auth` after mid-handler `auth.login`/`auth.logout`, or wrap non-HTTP writes in `Userstamps::acting_as`.
-- **Call `soft_delete()` instead of `delete()`:** In Laravel for Rust 0.3, `model.delete()` always issues a hard SQL `DELETE`. Use `model.soft_delete().await?`, `model.restore().await?`, and `model.force_delete().await?` from `UserstampsModelExt`, and filter queries with `.without_trashed()` or `.only_trashed()`.
+- **Wire authentication explicitly:** Laravel for Rust 0.5 does not expose `Auth::id()` inside `Hooks::creating` or `Hooks::updating` without a request. Attach `UserstampsMiddleware::<User>::new()` to your routes, use `Userstamps::with_auth` after mid-handler `auth.login`/`auth.logout`, or wrap non-HTTP writes in `Userstamps::acting_as`.
+- **Call `soft_delete()` instead of `delete()`:** In Laravel for Rust 0.5, `model.delete()` always issues a hard SQL `DELETE`. Use `model.soft_delete().await?`, `model.restore().await?`, and `model.force_delete().await?` from `UserstampsModelExt`, and filter queries with `.without_trashed()` or `.only_trashed()`.
 - **Match the resolver ID type:** PHP accepts mixed values (such as a string in an integer SQLite column). Rust checks the column type at compile time, so register `resolve_using` with the exact `UserId` type your model declares (`i64`, `Uuid`, `String`, etc.).
 - **Null `created_by` skips `updated_by` on create:** Preserving PHP 4.0.0's `Creating::handle` early return, setting `created_by = none` skips stamping both `created_by` and `updated_by` on `create`. Subsequent `update` calls still stamp `updated_by`.

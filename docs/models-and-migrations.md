@@ -1,6 +1,6 @@
 # Models and migrations
 
-Configure userstamp columns, soft deletes, UUID identifiers, relationships, and schema Blueprint helpers on Laravel for Rust 0.3 models.
+Configure userstamp columns, soft deletes, UUID identifiers, relationships, and schema Blueprint helpers on Laravel for Rust 0.5 models.
 
 ## Model integration
 
@@ -98,7 +98,7 @@ impl_userstamps!(Document, user_id = Uuid, soft_deletes);
 
 ## Soft deletes, restore, and force delete
 
-Laravel for Rust 0.3 does not yet include built-in soft deletes on `#[model]`. `UserstampsModelExt` provides the full lifecycle directly:
+Laravel for Rust 0.5 does not yet include built-in soft deletes on `#[model]`. `UserstampsModelExt` provides the full lifecycle directly:
 
 - `model.soft_delete().await?` — guards the SQL `UPDATE` with `deleted_at IS NULL`, stamps `deleted_by` (preserving any pre-populated non-`None` `deleted_by`), sets `deleted_at` to the current timestamp, and writes without running `Hooks::updating` so `updated_by` stays unchanged. Returns `Ok(true)` when a live row transitioned, or `Ok(false)` if another caller already deleted it (leaving `self` untouched in memory).
 - `model.restore().await?` — guards the SQL `UPDATE` with `deleted_at IS NOT NULL`, clears `deleted_at` and (when userstamping is enabled) clears `deleted_by` to `NULL` and updates `updated_by` to the current user if one is resolved. Returns `Ok(true)` when a trashed row was restored, or `Ok(false)` on a live/missing row (preserving `updated_by`).

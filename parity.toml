@@ -146,7 +146,7 @@ id = "stamping.soft_delete_dirty_attributes"
 upstream = "Deleting::handle($model) calls $model->save() flushing unrelated dirty Eloquent attributes"
 status = "diverged"
 core = false
-reason = "Laravel for Rust 0.3 models are plain structs without `$original` dirty tracking, so `soft_delete()` writes only `deleted_at`, `deleted_by`, and `updated_at` guarded by `deleted_at IS NULL`; callers persist field edits explicitly via `model.update()`."
+reason = "Laravel for Rust 0.5 models are plain structs without `$original` dirty tracking, so `soft_delete()` writes only `deleted_at`, `deleted_by`, and `updated_at` guarded by `deleted_at IS NULL`; callers persist field edits explicitly via `model.update()`."
 
 [[ability]]
 id = "stamping.restore_clears_deleted_by"

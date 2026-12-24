@@ -1,6 +1,6 @@
 # Cookbook
 
-End-to-end recipes for common userstamping workflows in Laravel for Rust 0.3 applications.
+End-to-end recipes for common userstamping workflows in Laravel for Rust 0.5 applications.
 
 ## Stamp models in authenticated HTTP handlers
 
@@ -132,7 +132,7 @@ async fn soft_delete_and_restore(
 }
 ```
 
-**How it works and pitfalls:** Built-in `post.delete()` in Laravel for Rust 0.3 performs a hard SQL `DELETE`. Always call `post.soft_delete()` when you want soft-delete stamping, and chain `.without_trashed()` on `Post::query()` to exclude soft-deleted rows.
+**How it works and pitfalls:** Built-in `post.delete()` in Laravel for Rust 0.5 performs a hard SQL `DELETE`. Always call `post.soft_delete()` when you want soft-delete stamping, and chain `.without_trashed()` on `Post::query()` to exclude soft-deleted rows.
 
 ## Bulk update and bulk soft-delete with userstamps
 
