@@ -2512,6 +2512,27 @@ async fn service_provider_custom_resolver_and_app_isolation() {
 }
 
 #[tokio::test]
+async fn updating_hook_keeps_the_editor_when_no_attributes_changed() {
+    Backend::Sqlite
+        .run(Application::configure(), |app| async move {
+            app.scope(async || {
+                reset_schema_and_users().await;
+                let mut post = Userstamps::acting_as(1_i64, create!(StandardFoo { bar: "unchanged" }))
+                    .await
+                    .unwrap();
+
+                // Exercise the hook even on framework versions that skip clean updates.
+                let changes = laravel::model::Changes::between(post.clone(), post.clone());
+                let update = laravel_rust_userstamps::updating(&mut post, &changes);
+                Userstamps::acting_as(2_i64, update).await.unwrap();
+                assert_eq!(post.updated_by, Some(1));
+            })
+            .await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn scoped_without_userstamping_and_per_instance_isolation() {
     Backend::Sqlite
         .run(Application::configure(), |app| async move {

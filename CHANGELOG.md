@@ -6,6 +6,13 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-30
+
+### Fixed
+
+- Keep `updated_by` unchanged on a clean save, matching PHP Eloquent even when Laravel for Rust
+  calls the updating hook with an empty change set.
+
 ## [0.4.0] - 2026-12-27
 
 Requires `laravel-rust` 0.7 (was 0.5). The adapter also depends on `laravel-rust-http` 0.7 (was 0.5).

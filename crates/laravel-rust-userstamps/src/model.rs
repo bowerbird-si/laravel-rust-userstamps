@@ -241,14 +241,14 @@ pub async fn creating<M: HasUserstamps>(draft: &mut Draft<M>) -> laravel::Result
 /// (`Mattiverse\Userstamps\Listeners\Updating::handle` in PHP).
 ///
 /// Updates `updated_by` on `model` from the active userstamps actor without changing `created_by`.
-/// Leaves `updated_by` unchanged when userstamping is disabled, `updated_by` is disabled, or no
-/// user ID is resolved.
+/// Leaves `updated_by` unchanged when no attributes changed, userstamping is disabled,
+/// `updated_by` is disabled, or no user ID is resolved.
 ///
 /// # Errors
 ///
 /// Returns an error if the model's column names fail validation or an async custom resolver fails.
-pub async fn updating<M: HasUserstamps>(model: &mut M, _changes: &Changes<M>) -> laravel::Result<()> {
-    if !model.is_userstamping() {
+pub async fn updating<M: HasUserstamps>(model: &mut M, changes: &Changes<M>) -> laravel::Result<()> {
+    if changes.is_empty() || !model.is_userstamping() {
         return Ok(());
     }
     let columns = M::column_config().map_err(core_err)?;
